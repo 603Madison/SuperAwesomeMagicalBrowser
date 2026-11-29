@@ -98,22 +98,50 @@ def old_firefox_profile(home: Path):
 MASTER_PASSWORD = "aurora2026"
 LOGIN = {"username": "aurora", "password": "p@ss \"w0rd\" </script> ✨"}
 
+EMAIL = "aurora"  # typed through X, which here can only type letters and digits easily
+DEVICE_CODE = "246810"
+
+# Starts signed out. Signing in asks for the code Bitwarden emails to confirm a new device, as it does for accounts
+# without two-step login, as a question on bw's input; the vault then locks when the test says so.
 FAKE_BW = r"""#!/usr/bin/env python3
 import json, os, sys
+state = os.environ["SAMB_FAKE_BW_STATE"]
+os.makedirs(state, exist_ok=True)
+signed_in, locked = os.path.join(state, "signed-in"), os.path.join(state, "locked")
 args = [a for a in sys.argv[1:] if a != "--nointeraction"]
 with open(os.environ["SAMB_FAKE_BW_LOG"], "a") as log:
     log.write(json.dumps({"args": args, "nointeraction": "--nointeraction" in sys.argv[1:],
+                          "password_on_command_line": any(%(master)r in a for a in sys.argv),
                           "appdata": os.environ.get("BITWARDENCLI_APPDATA_DIR", "")}) + "\n")
 session = os.environ.get("BW_SESSION")
 if args == ["status"]:
-    print(json.dumps({"serverUrl": "https://vault.example.org", "userEmail": "aurora@example.org",
-                      "status": "unlocked" if session == "test-session" else "locked"}))
+    status = "unauthenticated" if not os.path.exists(signed_in) else \
+        "unlocked" if session == "test-session" and not os.path.exists(locked) else "locked"
+    print(json.dumps({"serverUrl": "https://vault.example.org", "userEmail": %(email)r, "status": status}))
+elif args == ["logout"]:
+    if os.path.exists(signed_in):
+        os.remove(signed_in)
+elif args[:2] == ["config", "server"]:
+    pass
+elif args[:1] == ["login"]:
+    if args != ["login", %(email)r, "--passwordenv", "SAMB_BW_PASSWORD", "--raw"] or os.environ.get("SAMB_BW_PASSWORD") != %(master)r:
+        sys.exit("Username or password is incorrect. Try again.")
+    if os.environ.get("BW_NOINTERACTION") == "true":
+        sys.exit("Code is required.")
+    sys.stderr.write("? New device verification required. Enter OTP sent to login email: ")
+    sys.stderr.flush()
+    if sys.stdin.readline().strip() != %(code)r:
+        sys.exit("Invalid new device OTP.")
+    open(signed_in, "w").close()
+    print("test-session")
 elif args[:1] == ["unlock"]:
     if os.environ.get("SAMB_BW_PASSWORD") != %(master)r:
         sys.exit("Invalid master password.")
+    if os.path.exists(locked):
+        os.remove(locked)
     print("test-session")
 elif args[:2] == ["list", "items"]:
-    if session != "test-session":
+    if session != "test-session" or os.path.exists(locked):
         sys.exit("Vault is locked.")
     url = args[args.index("--url") + 1]
     items = [{"type": 1, "id": "1", "name": "Aurora forum", "login": dict(%(login)r, totp=None)}] if url.startswith(%(origin)r) else []
@@ -242,11 +270,12 @@ def main():
         # WebDriver starts Ladybird in the same profile, with the launcher's fonts, and the stand-in for Bitwarden.
         fake_bw = home / "bw"
         origin = page.rsplit("/", 1)[0]
-        fake_bw.write_text(FAKE_BW % {"master": MASTER_PASSWORD, "login": LOGIN, "origin": origin})
+        fake_bw.write_text(FAKE_BW % {"master": MASTER_PASSWORD, "login": LOGIN, "origin": origin, "email": EMAIL,
+                                      "code": DEVICE_CODE})
         fake_bw.chmod(0o755)
         bw_log = home / "bw.log"
         driver_env = dict(env, FONTCONFIG_FILE=f"{SHARE}/fonts.conf", SAMB_BITWARDEN_CLI=str(fake_bw),
-                          SAMB_FAKE_BW_LOG=str(bw_log))
+                          SAMB_FAKE_BW_LOG=str(bw_log), SAMB_FAKE_BW_STATE=str(home / "bw-state"))
         port = 4444 + os.getpid() % 1000
         log = open(home / "webdriver.log", "w")
         webdriver = subprocess.Popen([str(Path(LADYBIRD).with_name("WebDriver")), "--port", str(port),
@@ -357,39 +386,62 @@ def browse(driver, page, shots):
 
 def bitwarden(driver, page, bw_log, home, shots):
     login_page = page.rsplit("/", 1)[0] + "/login.html"
-    driver.go(login_page)
-    time.sleep(1)
     x = XInput()
-    # Into the page first, so the window has the keyboard (there's no window manager here to give it).
-    x.click(700, 450)
-    x.keys("Control_L", "Shift_L", "l")
-    time.sleep(4)  # The popover asks for the master password, as the vault starts locked.
+
+    def open_panel(url):
+        driver.go(url)
+        time.sleep(1)
+        # Into the page first, so the window has the keyboard (there's no window manager here to give it).
+        x.click(700, 450)
+        x.keys("Control_L", "Shift_L", "l")
+        time.sleep(4)
+
+    def filled_in():
+        values = {}
+        for _ in range(60):
+            values = driver.js("""return { user: document.getElementById("user").value,
+                                           pass: document.getElementById("pass").value };""")
+            if values.get("pass"):
+                break
+            time.sleep(0.5)
+        return values
+
+    # Signed out: the panel asks to sign in, then for the code Bitwarden emails to confirm the new device.
+    open_panel(login_page)
+    x.type(EMAIL)
+    x.keys("Tab")
     x.type(MASTER_PASSWORD)
     x.keys("Return")
-    filled = {}
-    for _ in range(60):
-        filled = driver.js("""return { user: document.getElementById("user").value,
-                                       pass: document.getElementById("pass").value };""")
-        if filled.get("pass"):
-            break
-        time.sleep(0.5)
-    check("Bitwarden fills in the login (Ctrl+Shift+L, after unlocking)",
+    time.sleep(4)
+    if shots:
+        subprocess.run(["import", "-window", "root", str(shots / "bitwarden-code.png")], check=False)
+    x.type(DEVICE_CODE)
+    x.keys("Return")
+    filled = filled_in()
+    check("Bitwarden signs in, with the code it emails for a new device, and fills in the login",
+          filled == {"user": LOGIN["username"], "pass": LOGIN["password"]}, filled)
+
+    # Locked again (as after 30 minutes): the panel asks for the master password only.
+    (home / "bw-state" / "locked").touch()
+    open_panel(login_page)
+    x.type(MASTER_PASSWORD)
+    x.keys("Return")
+    filled = filled_in()
+    check("Bitwarden unlocks with the master password and fills in the login",
           filled == {"user": LOGIN["username"], "pass": LOGIN["password"]}, filled)
 
     calls = [json.loads(line) for line in bw_log.read_text().splitlines()] if bw_log.exists() else []
     check("Bitwarden is asked for this page's logins",
           any(c["args"][:2] == ["list", "items"] and c["args"][-1] == login_page for c in calls), calls)
-    check("Bitwarden's client never waits for input", bool(calls) and all(c["nointeraction"] for c in calls), calls)
+    check("Bitwarden's client only waits for input while signing in",
+          bool(calls) and all(c["nointeraction"] != (c["args"][:1] == ["login"]) for c in calls), calls)
+    check("the master password never goes on a command line",
+          bool(calls) and not any(c["password_on_command_line"] for c in calls), calls)
     check("Bitwarden's client keeps the browser's sign-in apart",
           bool(calls) and all(c["appdata"] == str(home / ".local/share/superawesomemagicalbrowser/bitwarden") for c in calls), calls)
 
     # Another origin has no logins; the shortcut says so rather than filling anything.
-    other = login_page.replace("127.0.0.1", "localhost")
-    driver.go(other)
-    time.sleep(1)
-    x.click(700, 450)
-    x.keys("Control_L", "Shift_L", "l")
-    time.sleep(4)
+    open_panel(login_page.replace("127.0.0.1", "localhost"))
     untouched = driver.js("""return document.getElementById("pass").value""")
     check("Bitwarden fills nothing in on a site it has no login for", untouched == "", untouched)
     if shots:

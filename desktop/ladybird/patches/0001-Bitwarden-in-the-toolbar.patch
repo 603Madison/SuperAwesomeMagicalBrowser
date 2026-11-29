@@ -43,10 +43,10 @@ index 6bbc856b..bd61f9bc 100644
      view_clear_node_picker(u64 view_id) =|
 diff --git a/UI/Qt/Bitwarden.cpp b/UI/Qt/Bitwarden.cpp
 new file mode 100644
-index 00000000..f3810502
+index 00000000..d5ff5967
 --- /dev/null
 +++ b/UI/Qt/Bitwarden.cpp
-@@ -0,0 +1,737 @@
+@@ -0,0 +1,899 @@
 +/*
 + * Copyright (c) 2026, SuperAwesomeMagical Browser
 + *
@@ -73,6 +73,7 @@ index 00000000..f3810502
 +#include <QLabel>
 +#include <QLineEdit>
 +#include <QProcessEnvironment>
++#include <QRegularExpression>
 +#include <QPushButton>
 +#include <QStandardPaths>
 +#include <QUrl>
@@ -82,6 +83,8 @@ index 00000000..f3810502
 +
 +static constexpr int POPOVER_WIDTH = 320;
 +static constexpr int COMMAND_TIMEOUT_MS = 90 * 1000;
++// Signing in can wait for a code from an email, so it may take a while.
++static constexpr int SIGN_IN_TIMEOUT_MS = 20 * 60 * 1000;
 +
 +// Where the packages put Bitwarden's command-line client; SAMB_BITWARDEN_CLI points elsewhere, and failing both, bw
 +// is looked for on the PATH.
@@ -127,6 +130,27 @@ index 00000000..f3810502
 +    return {};
 +}
 +
++// bw's prompts are drawn for a terminal; this leaves their text.
++static QString without_terminal_codes(QString text)
++{
++    static QRegularExpression const escape_sequence(QStringLiteral("\x1b\\[[0-9;?]*[A-Za-z]"));
++    text.remove(escape_sequence);
++    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
++    return text;
++}
++
++// The last thing bw said that wasn't a prompt (prompts, and the answers echoed after them, start with "? ").
++static QString last_line(QString const& text)
++{
++    auto lines = text.split(QLatin1Char('\n'));
++    for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
++        auto trimmed = it->trimmed();
++        if (!trimmed.isEmpty() && !trimmed.startsWith(QStringLiteral("? ")))
++            return trimmed;
++    }
++    return {};
++}
++
 +BitwardenClient& BitwardenClient::the()
 +{
 +    static BitwardenClient* client = new BitwardenClient;
@@ -157,23 +181,8 @@ index 00000000..f3810502
 +        return;
 +    }
 +
-+    auto environment = QProcessEnvironment::systemEnvironment();
-+    environment.remove("BW_SESSION");
-+    environment.remove("BW_CLIENTID");
-+    environment.remove("BW_CLIENTSECRET");
-+    // The browser's sign-in is its own, apart from any bw the person uses themselves.
-+    auto data_directory = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/superawesomemagicalbrowser/bitwarden";
-+    QDir().mkpath(data_directory);
-+    QFile::setPermissions(data_directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-+    environment.insert("BITWARDENCLI_APPDATA_DIR", data_directory);
-+    environment.insert("BW_NOINTERACTION", "true");
-+    if (!m_session.isEmpty())
-+        environment.insert("BW_SESSION", QString::fromLatin1(m_session));
-+    for (auto it = extra.cbegin(); it != extra.cend(); ++it)
-+        environment.insert(it.key(), it.value());
-+
 +    auto* job = new BitwardenJob(this);
-+    job->setProcessEnvironment(environment);
++    job->setProcessEnvironment(process_environment(AK::move(extra)));
 +    job->setProgram(program);
 +    arguments.append("--nointeraction");
 +    job->setArguments(arguments);
@@ -199,6 +208,25 @@ index 00000000..f3810502
 +        job->kill();
 +    });
 +    job->start(QIODevice::ReadOnly);
++}
++
++QProcessEnvironment BitwardenClient::process_environment(Environment extra) const
++{
++    auto environment = QProcessEnvironment::systemEnvironment();
++    environment.remove("BW_SESSION");
++    environment.remove("BW_CLIENTID");
++    environment.remove("BW_CLIENTSECRET");
++    // The browser's sign-in is its own, apart from any bw the person uses themselves.
++    auto data_directory = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/superawesomemagicalbrowser/bitwarden";
++    QDir().mkpath(data_directory);
++    QFile::setPermissions(data_directory, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
++    environment.insert("BITWARDENCLI_APPDATA_DIR", data_directory);
++    environment.insert("BW_NOINTERACTION", "true");
++    if (!m_session.isEmpty())
++        environment.insert("BW_SESSION", QString::fromLatin1(m_session));
++    for (auto it = extra.cbegin(); it != extra.cend(); ++it)
++        environment.insert(it.key(), it.value());
++    return environment;
 +}
 +
 +void BitwardenClient::set_session(QByteArray session)
@@ -253,33 +281,133 @@ index 00000000..f3810502
 +    return server.contains("://") ? server : "https://" + server;
 +}
 +
-+void BitwardenClient::sign_in(QString server, QString email, QString password, QString code, int method, Function<void(QString)> callback)
++void BitwardenClient::sign_in(QString server, QString email, QString password, Function<void(CodeRequest)> on_code_needed, Function<void(QString)> on_done)
 +{
++    cancel_sign_in();
 +    set_session({});
-+    run({ "logout" }, {}, [this, server = AK::move(server), email = AK::move(email), password = AK::move(password), code = AK::move(code), method, callback = AK::move(callback)](Result) mutable {
-+        run({ "config", "server", server_url(server) }, {}, [this, email = AK::move(email), password = AK::move(password), code = AK::move(code), method, callback = AK::move(callback)](Result result) mutable {
++    auto attempt = m_sign_in_attempt;
++    m_on_code_needed = AK::move(on_code_needed);
++    m_on_signed_in = AK::move(on_done);
++    run({ "logout" }, {}, [this, attempt, server = AK::move(server), email = AK::move(email), password = AK::move(password)](Result) mutable {
++        if (attempt != m_sign_in_attempt)
++            return;
++        run({ "config", "server", server_url(server) }, {}, [this, attempt, email = AK::move(email), password = AK::move(password)](Result result) mutable {
++            if (attempt != m_sign_in_attempt)
++                return;
 +            if (!result.ok) {
-+                callback(result.error);
++                auto done = AK::move(m_on_signed_in);
++                m_on_signed_in = nullptr;
++                m_on_code_needed = nullptr;
++                if (done)
++                    done(result.error);
 +                return;
 +            }
-+            QStringList arguments { "login", email, "--passwordenv", "SAMB_BW_PASSWORD", "--raw" };
-+            if (!code.trimmed().isEmpty())
-+                arguments << "--method" << QString::number(method) << "--code" << code.trimmed();
-+            run(arguments, { { "SAMB_BW_PASSWORD", password } }, [this, callback = AK::move(callback)](Result result) {
-+                if (!result.ok) {
-+                    callback(result.error);
-+                    return;
-+                }
-+                set_session(first_line(result.output).toLatin1());
-+                run({ "sync" }, {}, [](Result) { });
-+                callback({});
++            // NB: Unlike everything else, this runs without --nointeraction: Bitwarden asks for the codes it needs
++            //     (the one it emails to confirm a new device, or a two-step login code) as questions, which are
++            //     answered on bw's input as the person types them in.
++            auto program = this->program();
++            auto* job = new BitwardenJob(this);
++            auto environment = process_environment({ { "SAMB_BW_PASSWORD", password } });
++            environment.remove("BW_NOINTERACTION");
++            job->setProcessEnvironment(environment);
++            job->setProgram(program);
++            job->setArguments({ "login", email, "--passwordenv", "SAMB_BW_PASSWORD", "--raw" });
++            m_sign_in_job = job;
++            m_sign_in_errors.clear();
++            m_pending_code.clear();
++            m_asked_new_device_code = false;
++            m_asked_two_step_code = false;
++            m_chose_two_step_method = false;
++            job->on_done = [this, job](int exit_code, bool ran) {
++                if (m_sign_in_job == job)
++                    finish_sign_in(exit_code, ran);
++            };
++            QObject::connect(job, &QProcess::finished, job, [job](int exit_code, QProcess::ExitStatus status) {
++                job->finish(status == QProcess::NormalExit ? exit_code : -1, true);
 +            });
++            QObject::connect(job, &QProcess::errorOccurred, job, [job](QProcess::ProcessError error) {
++                if (error == QProcess::FailedToStart)
++                    job->finish(-1, false);
++            });
++            QObject::connect(job, &QProcess::readyReadStandardError, job, [this, job] {
++                if (m_sign_in_job != job)
++                    return;
++                m_sign_in_errors += without_terminal_codes(QString::fromUtf8(job->readAllStandardError()));
++                auto ask = [this](CodeRequest request) {
++                    m_pending_code = request;
++                    if (m_on_code_needed)
++                        m_on_code_needed(request);
++                };
++                if (!m_asked_new_device_code && m_sign_in_errors.contains(QStringLiteral("New device verification required"))) {
++                    m_asked_new_device_code = true;
++                    ask(CodeRequest::NewDevice);
++                } else if (!m_chose_two_step_method && m_sign_in_errors.contains(QStringLiteral("Two-step login method"))) {
++                    // With several ways to sign in in two steps, bw asks which; its first is the one the account prefers.
++                    m_chose_two_step_method = true;
++                    job->write("\n");
++                } else if (!m_asked_two_step_code && m_sign_in_errors.contains(QStringLiteral("Two-step login code"))) {
++                    m_asked_two_step_code = true;
++                    ask(CodeRequest::TwoStep);
++                }
++            });
++            QTimer::singleShot(SIGN_IN_TIMEOUT_MS, job, [job] {
++                job->kill();
++            });
++            job->start(QIODevice::ReadWrite);
 +        });
 +    });
 +}
 +
++void BitwardenClient::submit_code(QString const& code)
++{
++    if (!m_sign_in_job || !m_pending_code.has_value())
++        return;
++    m_pending_code.clear();
++    m_sign_in_job->write(code.trimmed().toUtf8() + "\n");
++}
++
++void BitwardenClient::cancel_sign_in()
++{
++    ++m_sign_in_attempt;
++    m_on_code_needed = nullptr;
++    m_on_signed_in = nullptr;
++    m_pending_code.clear();
++    if (auto* job = m_sign_in_job.data()) {
++        m_sign_in_job = nullptr;
++        job->kill();
++    }
++}
++
++void BitwardenClient::finish_sign_in(int exit_code, bool ran)
++{
++    auto* job = m_sign_in_job.data();
++    auto output = QString::fromUtf8(job->readAllStandardOutput());
++    m_sign_in_errors += without_terminal_codes(QString::fromUtf8(job->readAllStandardError()));
++    m_sign_in_job = nullptr;
++    m_pending_code.clear();
++    m_on_code_needed = nullptr;
++    auto done = AK::move(m_on_signed_in);
++    m_on_signed_in = nullptr;
++
++    QString error;
++    if (!ran) {
++        error = "Bitwarden's command-line client didn't start.";
++    } else if (exit_code != 0) {
++        error = last_line(m_sign_in_errors);
++        if (error.isEmpty())
++            error = "Bitwarden couldn't sign you in.";
++    } else {
++        set_session(last_line(output).toLatin1());
++        run({ "sync" }, {}, [](Result) { });
++    }
++    m_sign_in_errors.clear();
++    if (done)
++        done(error);
++}
++
 +void BitwardenClient::sign_in_with_api_key(QString server, QString client_id, QString client_secret, QString password, Function<void(QString)> callback)
 +{
++    cancel_sign_in();
 +    set_session({});
 +    run({ "logout" }, {}, [this, server = AK::move(server), client_id = AK::move(client_id), client_secret = AK::move(client_secret), password = AK::move(password), callback = AK::move(callback)](Result) mutable {
 +        run({ "config", "server", server_url(server) }, {}, [this, client_id = AK::move(client_id), client_secret = AK::move(client_secret), password = AK::move(password), callback = AK::move(callback)](Result result) mutable {
@@ -513,7 +641,12 @@ index 00000000..f3810502
 +            show_message("Bitwarden", "Bitwarden didn't answer: " + error);
 +            break;
 +        case BitwardenClient::Status::SignedOut:
-+            show_sign_in();
++            if (auto request = BitwardenClient::the().pending_code_request(); request.has_value())
++                show_code(*request);
++            else if (BitwardenClient::the().is_signing_in())
++                show_message("Bitwarden", "Signing in…");
++            else
++                show_sign_in();
 +            break;
 +        case BitwardenClient::Status::Locked:
 +            show_unlock();
@@ -572,30 +705,15 @@ index 00000000..f3810502
 +    auto* client_id = new_field(m_body, "API key client_id", false);
 +    auto* client_secret = new_field(m_body, "API key client_secret", true);
 +    auto* password = new_field(m_body, "Master password", true);
-+    auto* code_row = new QWidget(m_body);
-+    auto* code_layout = new QHBoxLayout(code_row);
-+    code_layout->setContentsMargins(0, 0, 0, 0);
-+    code_layout->setSpacing(6);
-+    auto* code = new_field(code_row, "Two-step code (if any)", false);
-+    auto* code_method = new QComboBox(code_row);
-+    code_method->setObjectName("LadybirdBookmarkPopoverFolder");
-+    code_method->setAccessibleName("Two-step login with");
-+    code_method->addItem("App", 0);
-+    code_method->addItem("Email", 1);
-+    code_method->addItem("YubiKey", 3);
-+    code_layout->addWidget(code, 1);
-+    code_layout->addWidget(code_method);
 +    layout.addWidget(email);
 +    layout.addWidget(client_id);
 +    layout.addWidget(client_secret);
 +    layout.addWidget(password);
-+    layout.addWidget(code_row);
 +    client_id->hide();
 +    client_secret->hide();
-+    QObject::connect(method, &QComboBox::currentIndexChanged, this, [this, method, email, client_id, client_secret, code_row] {
++    QObject::connect(method, &QComboBox::currentIndexChanged, this, [this, method, email, client_id, client_secret] {
 +        auto with_key = method->currentData().toString() == "apikey";
 +        email->setVisible(!with_key);
-+        code_row->setVisible(!with_key);
 +        client_id->setVisible(with_key);
 +        client_secret->setVisible(with_key);
 +        if (on_resize_needed)
@@ -611,15 +729,17 @@ index 00000000..f3810502
 +    row->addWidget(sign_in);
 +    layout.addLayout(row);
 +
-+    auto submit = [this, server, server_address, method, email, client_id, client_secret, password, code, code_method, sign_in] {
++    auto submit = [this, server, server_address, method, email, client_id, client_secret, password, sign_in] {
 +        auto server_value = server->currentData().toString() == "self" ? server_address->text().trimmed() : server->currentData().toString();
 +        auto secret = password->text();
 +        password->clear();
 +        sign_in->setEnabled(false);
 +        sign_in->setText("Signing in…");
-+        auto generation = m_generation;
-+        auto done = [this, popover = QPointer(this), generation](QString error) {
-+            if (!popover || generation != m_generation)
++        // NB: The panel may close and open again while Bitwarden waits for a code (from an email, say), so the
++        //     sign-in is told apart from others by its own number rather than by what the panel shows.
++        auto attempt = ++m_sign_in_attempt;
++        auto done = [this, popover = QPointer(this), attempt](QString error) {
++            if (!popover || attempt != m_sign_in_attempt)
 +                return;
 +            if (!error.isEmpty())
 +                show_sign_in(error);
@@ -631,14 +751,56 @@ index 00000000..f3810502
 +            client_secret->clear();
 +            BitwardenClient::the().sign_in_with_api_key(server_value, client_id->text(), key_secret, secret, AK::move(done));
 +        } else {
-+            BitwardenClient::the().sign_in(server_value, email->text().trimmed(), secret, code->text(), code_method->currentData().toInt(), AK::move(done));
++            auto code_needed = [this, popover = QPointer(this), attempt](BitwardenClient::CodeRequest request) {
++                if (popover && attempt == m_sign_in_attempt)
++                    show_code(request);
++            };
++            BitwardenClient::the().sign_in(server_value, email->text().trimmed(), secret, AK::move(code_needed), AK::move(done));
 +        }
 +    };
 +    QObject::connect(sign_in, &QPushButton::clicked, this, submit);
 +    QObject::connect(password, &QLineEdit::returnPressed, this, submit);
-+    QObject::connect(code, &QLineEdit::returnPressed, this, submit);
 +    finish_body();
 +    email->setFocus();
++}
++
++void PasswordPopover::show_code(BitwardenClient::CodeRequest request)
++{
++    auto new_device = request == BitwardenClient::CodeRequest::NewDevice;
++    auto& layout = new_body(new_device ? "Check your email" : "Two-step login");
++    add_label(layout,
++        new_device ? "Bitwarden has emailed you a code to confirm that this browser is yours. It asks once, the first time you sign in here."
++                   : "Enter the code from your two-step login.",
++        "LadybirdBookmarkPopoverLabel");
++    auto* code = new_field(m_body, new_device ? "Code from the email" : "Two-step login code", false);
++    layout.addWidget(code);
++
++    auto* row = new QHBoxLayout;
++    row->setSpacing(8);
++    auto* cancel = new_button(m_body, "Cancel", false);
++    row->addWidget(cancel);
++    row->addStretch(1);
++    auto* go = new_button(m_body, "Continue", true);
++    row->addWidget(go);
++    layout.addLayout(row);
++
++    auto submit = [code, go] {
++        if (code->text().trimmed().isEmpty())
++            return;
++        go->setEnabled(false);
++        go->setText("Signing in…");
++        BitwardenClient::the().submit_code(code->text());
++        code->clear();
++    };
++    QObject::connect(go, &QPushButton::clicked, this, submit);
++    QObject::connect(code, &QLineEdit::returnPressed, this, submit);
++    QObject::connect(cancel, &QPushButton::clicked, this, [this] {
++        ++m_sign_in_attempt;
++        BitwardenClient::the().cancel_sign_in();
++        show_sign_in();
++    });
++    finish_body();
++    code->setFocus();
 +}
 +
 +void PasswordPopover::show_unlock(QString const& error)
@@ -786,10 +948,10 @@ index 00000000..f3810502
 +}
 diff --git a/UI/Qt/Bitwarden.h b/UI/Qt/Bitwarden.h
 new file mode 100644
-index 00000000..e1462a1d
+index 00000000..caaba991
 --- /dev/null
 +++ b/UI/Qt/Bitwarden.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,164 @@
 +/*
 + * Copyright (c) 2026, SuperAwesomeMagical Browser
 + *
@@ -803,6 +965,7 @@ index 00000000..e1462a1d
 +#pragma once
 +
 +#include <AK/Function.h>
++#include <AK/Optional.h>
 +#include <AK/kmalloc.h>
 +#include <UI/Qt/Popover.h>
 +
@@ -812,6 +975,7 @@ index 00000000..e1462a1d
 +#include <QObject>
 +#include <QPointer>
 +#include <QProcess>
++#include <QProcessEnvironment>
 +#include <QString>
 +#include <QStringList>
 +#include <QTimer>
@@ -844,6 +1008,13 @@ index 00000000..e1462a1d
 +        Failed,
 +    };
 +
++    // What Bitwarden asks for while signing in: a code it emailed to confirm a new device (asked of accounts without
++    // two-step login), or the account's two-step login code.
++    enum class CodeRequest {
++        NewDevice,
++        TwoStep,
++    };
++
 +    static BitwardenClient& the();
 +
 +    bool is_unlocked() const { return !m_session.isEmpty(); }
@@ -851,7 +1022,12 @@ index 00000000..e1462a1d
 +    QString const& server() const { return m_server; }
 +
 +    void status(Function<void(Status, QString error)>);
-+    void sign_in(QString server, QString email, QString password, QString code, int method, Function<void(QString error)>);
++    // Signs in, asking for a code (on_code_needed, answered with submit_code) only when Bitwarden asks for one.
++    void sign_in(QString server, QString email, QString password, Function<void(CodeRequest)> on_code_needed, Function<void(QString error)> on_done);
++    void submit_code(QString const& code);
++    void cancel_sign_in();
++    bool is_signing_in() const { return !m_sign_in_job.isNull(); }
++    Optional<CodeRequest> pending_code_request() const { return m_pending_code; }
 +    void sign_in_with_api_key(QString server, QString client_id, QString client_secret, QString password, Function<void(QString error)>);
 +    void unlock(QString password, Function<void(QString error)>);
 +    void logins_for(QString url, Function<void(QList<BitwardenLogin>, QString error)>);
@@ -873,10 +1049,23 @@ index 00000000..e1462a1d
 +    BitwardenClient();
 +    QString program() const;
 +    void run(QStringList arguments, Environment, Function<void(Result)>);
++    QProcessEnvironment process_environment(Environment) const;
 +    void set_session(QByteArray);
 +    void touch();
 +
++    void finish_sign_in(int exit_code, bool ran);
++
 +    QByteArray m_session;
++    // The sign-in under way, which stays running while Bitwarden waits for a code.
++    QPointer<QProcess> m_sign_in_job;
++    QString m_sign_in_errors;
++    u64 m_sign_in_attempt { 0 };
++    Optional<CodeRequest> m_pending_code;
++    bool m_chose_two_step_method { false };
++    bool m_asked_new_device_code { false };
++    bool m_asked_two_step_code { false };
++    Function<void(CodeRequest)> m_on_code_needed;
++    Function<void(QString)> m_on_signed_in;
 +    QString m_email;
 +    QString m_server;
 +    QTimer m_lock_timer;
@@ -907,6 +1096,7 @@ index 00000000..e1462a1d
 +    void show_message(QString const& title, QString const& message);
 +    void show_sign_in(QString const& error = {});
 +    void show_unlock(QString const& error = {});
++    void show_code(BitwardenClient::CodeRequest);
 +    void show_logins(QList<BitwardenLogin> const&);
 +    void look_up();
 +    void fill(BitwardenLogin const&);
@@ -919,6 +1109,7 @@ index 00000000..e1462a1d
 +    Trigger m_trigger { Trigger::Button };
 +    QWidget* m_body { nullptr };
 +    int m_generation { 0 };
++    int m_sign_in_attempt { 0 };
 +};
 +
 +// The script that fills a login into the page, which does nothing unless the page is still at the given origin.
@@ -985,7 +1176,7 @@ index c33ee667..a8027efc 100644
      void perform_accessibility_action(i64 node_id, String action) { HubConnection::the().async_view_perform_accessibility_action(view_id(), node_id, move(action)); }
      void clear_node_picker() { HubConnection::the().async_view_clear_node_picker(view_id()); }
 diff --git a/UI/Qt/WebContentView.cpp b/UI/Qt/WebContentView.cpp
-index 9db0efa9..0d02c877 100644
+index 8c79b999..cb72b19a 100644
 --- a/UI/Qt/WebContentView.cpp
 +++ b/UI/Qt/WebContentView.cpp
 @@ -796,6 +796,9 @@ static bool is_browser_reserved_shortcut(QKeyEvent const& event)
