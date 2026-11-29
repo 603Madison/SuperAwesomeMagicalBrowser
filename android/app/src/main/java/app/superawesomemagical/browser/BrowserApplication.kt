@@ -1,6 +1,7 @@
 package app.superawesomemagical.browser
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -10,6 +11,11 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
  * Gecko's own processes start this class too, so nothing is made until the activity asks.
  */
 class BrowserApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        CrashReports.install(this)
+    }
+
     val runtime: GeckoRuntime by lazy {
         val blocking = ContentBlocking.Settings.Builder()
             // Firefox's standard Enhanced Tracking Protection, with Total Cookie Protection.
@@ -28,5 +34,24 @@ class BrowserApplication : Application() {
 
     val history: History by lazy { History(filesDir) }
 
-    val browser: Browser by lazy { Browser(this, { runtime }, history) }
+    private var browserMade = false
+    val browser: Browser by lazy {
+        browserMade = true
+        Browser(this, { runtime }, history)
+    }
+
+    // Short of memory: the tabs that aren't shown put their pages away (they come back when picked), rather than
+    // Android stopping the pages' process, which takes every tab and can leave the one on screen blank.
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val short = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        if (short && browserMade) browser.unloadBackgroundTabs()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (browserMade) browser.unloadBackgroundTabs()
+    }
 }

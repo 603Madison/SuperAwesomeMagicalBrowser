@@ -49,7 +49,7 @@ class ScreenshotTest {
 
     private fun browser(start: Boolean): Pair<Browser, History> {
         val history = History(temp.newFolder())
-        val browser = Browser(compose.activity, { error("No Gecko in screenshot tests") }, history)
+        val browser = Browser(compose.activity, { null }, history)
         val pages = listOf(
             "https://www.ecosia.org/search?q=northern+lights" to "northern lights - Ecosia",
             "https://en.wikipedia.org/wiki/Aurora" to "Aurora - Wikipedia",
@@ -66,8 +66,9 @@ class ScreenshotTest {
         return browser to history
     }
 
-    private fun render(start: Boolean, drawer: Boolean = false) {
+    private fun render(start: Boolean, drawer: Boolean = false, crashed: Boolean = false) {
         val (browser, history) = browser(start)
+        browser.selected?.crashed = crashed
         compose.setContent {
             BrowserTheme {
                 BrowserScreen(browser, history, MutableSharedFlow(), ScreenActions({ _, _ -> }, {}), drawerOpen = drawer) { modifier ->
@@ -118,6 +119,10 @@ class ScreenshotTest {
     @Test fun tabsDark() { render(start = false, drawer = true); save("tabs-dark") }
 
     @Test fun tabsLight() { render(start = false, drawer = true); save("tabs-light") }
+
+    // A page whose process stopped twice in a row waits for Reload.
+    @Config(qualifiers = "+night")
+    @Test fun crashedDark() { render(start = false, crashed = true); save("crashed-dark") }
 
     @Config(qualifiers = "w1280dp-h800dp-night-mdpi")
     @Test fun tabletDark() { render(start = true); save("tablet-dark") }

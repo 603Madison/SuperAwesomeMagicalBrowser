@@ -2,6 +2,7 @@ package app.superawesomemagical.browser
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -19,6 +20,7 @@ import org.mozilla.geckoview.GeckoSession.NavigationDelegate
 import org.mozilla.geckoview.GeckoSession.ProgressDelegate
 import org.mozilla.geckoview.GeckoSession.PromptDelegate
 import org.mozilla.geckoview.GeckoSession.PromptDelegate.PromptResponse
+import org.mozilla.geckoview.GeckoSession.SessionState
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebResponse
 
@@ -34,6 +36,23 @@ class BrowserTab(val id: Long, val session: GeckoSession, val private: Boolean, 
 
     /** An address to open when the tab is first shown (restored tabs load when they're picked). */
     var pending: String? = null
+
+    /**
+     * How many times the tab's session has been opened again (after its page's process stopped, or after it was put
+     * away to save memory). The page view takes the session afresh each time, as a session that was closed has
+     * nowhere to draw until a view acquires it again.
+     */
+    var reopened by mutableIntStateOf(0)
+
+    /** The page's process stopped twice in a minute: the tab waits for Reload rather than trying again and again. */
+    var crashed by mutableStateOf(false)
+    internal var lastCrash = 0L
+
+    /** The page's history and place, to bring back when the session is opened again. */
+    internal var state: SessionState? = null
+
+    /** A tab a page opened (target=_blank, window.open): Gecko opens its session, and it mustn't be open before. */
+    internal var openedByPage = false
 
     /** A new tab shows the start page until something is opened in it. */
     val isStart: Boolean get() = pending == null && (url.isBlank() || url == "about:blank")
@@ -72,9 +91,9 @@ interface BrowserHost {
  * The tabs and everything Gecko tells us about them. All of it runs on the main thread, where
  * GeckoView calls its delegates.
  */
-class Browser(private val context: Context, private val runtimeProvider: () -> GeckoRuntime, private val history: History) {
-    // Made when first needed (and never in the screenshot tests, which draw tabs without Gecko).
-    private val runtime: GeckoRuntime get() = runtimeProvider()
+class Browser(private val context: Context, private val runtimeProvider: () -> GeckoRuntime?, private val history: History) {
+    // Made when first needed; the screenshot tests, which draw tabs without Gecko, have none.
+    private val runtime: GeckoRuntime? get() = runtimeProvider()
 
     val tabs = mutableStateListOf<BrowserTab>()
     var selected by mutableStateOf<BrowserTab?>(null)
@@ -92,7 +111,7 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
     /** Opens a tab (on the start page when [url] is null) and shows it. */
     fun newTab(url: String? = null, private: Boolean = false, openerId: Long? = null, select: Boolean = true): BrowserTab {
         val tab = createTab(private, openerId)
-        tab.session.open(runtime)
+        runtime?.let { tab.session.open(it) }
         if (url != null) tab.session.loadUri(url)
         add(tab, select, openerId)
         return tab
@@ -115,9 +134,40 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
     fun select(tab: BrowserTab) {
         selected = tab
         fullScreen = false
+        tab.crashed = false
+        if (!tab.session.isOpen && !tab.openedByPage) reopen(tab)
         tab.pending?.let { url ->
             tab.pending = null
             tab.session.loadUri(url)
+        }
+    }
+
+    /** Opens a closed tab's session again, where its page was if we know. */
+    private fun reopen(tab: BrowserTab) {
+        tab.session.open(runtime ?: return)
+        tab.reopened++
+        val state = tab.state
+        if (state != null) {
+            tab.pending = null
+            tab.session.restoreState(state)
+        }
+    }
+
+    /** The page that stopped working, loaded again when asked. */
+    fun reload(tab: BrowserTab) {
+        tab.lastCrash = 0L
+        select(tab)
+    }
+
+    /**
+     * When Android runs short of memory: the tabs that aren't shown close their sessions, keeping where they were,
+     * and open again when they're picked. Otherwise Android stops the pages' process, and every tab goes at once.
+     */
+    fun unloadBackgroundTabs() {
+        for (tab in tabs) {
+            if (tab == selected || tab.private || !tab.session.isOpen || tab.openedByPage || tab.isStart) continue
+            if (tab.pending == null && tab.state == null) tab.pending = tab.url
+            tab.session.close()
         }
     }
 
@@ -136,6 +186,10 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
     fun go(input: String, tab: BrowserTab? = selected) {
         val url = Address.toUrl(input) ?: return
         if (tab == null) newTab(url) else {
+            if (!tab.session.isOpen && !tab.openedByPage) {
+                tab.crashed = false
+                reopen(tab)
+            }
             tab.pending = null
             tab.session.loadUri(url)
         }
@@ -146,6 +200,7 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
         val tab = selected ?: return false
         when {
             fullScreen -> tab.session.exitFullScreen()
+            !tab.session.isOpen -> return false
             tab.canGoBack -> tab.session.goBack()
             tab.openerId != null && tabs.any { it.id == tab.openerId } -> close(tab)
             else -> return false
@@ -170,8 +225,8 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
         val array = runCatching { JSONArray(saved.getString("tabs", "[]")) }.getOrDefault(JSONArray())
         for (i in 0 until array.length()) {
             val o = array.getJSONObject(i)
+            // NB: Only the tab that's shown opens its session now; the others open when they're picked.
             val tab = createTab(private = false, openerId = null)
-            tab.session.open(runtime)
             tab.pending = o.getString("url")
             tab.title = o.optString("title")
             tabs.add(tab)
@@ -202,6 +257,10 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
             override fun onSecurityChange(session: GeckoSession, securityInfo: ProgressDelegate.SecurityInformation) {
                 tab.secure = securityInfo.isSecure
             }
+
+            override fun onSessionStateChange(session: GeckoSession, sessionState: SessionState) {
+                tab.state = sessionState
+            }
         }
 
         session.navigationDelegate = object : NavigationDelegate {
@@ -212,6 +271,7 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
                 hasUserGesture: Boolean,
             ) {
                 tab.url = url ?: ""
+                tab.openedByPage = false
                 if (tab.url.isBlank() || tab.url == "about:blank") tab.title = ""
             }
 
@@ -233,6 +293,7 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
             // target=_blank and window.open(): a new tab right after this one.
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
                 val opened = createTab(tab.private, tab.id)
+                opened.openedByPage = true
                 add(opened, select = true, openerId = tab.id)
                 return GeckoResult.fromValue(opened.session)
             }
@@ -261,17 +322,27 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
                 host?.download(response)
             }
 
-            // The page's process stopped (crashed, or Android needed the memory): start it again.
-            override fun onCrash(session: GeckoSession) = recover()
+            // The page's process stopped (it crashed, or Android needed the memory). The session is closed: the tab
+            // that's shown opens it again where it was, and the others when they're picked.
+            override fun onCrash(session: GeckoSession) = recover(crashed = true)
 
-            override fun onKill(session: GeckoSession) = recover()
+            override fun onKill(session: GeckoSession) = recover(crashed = false)
 
-            private fun recover() {
-                val url = tab.url
-                if (!tab.session.isOpen) tab.session.open(runtime)
-                if (url.isNotBlank() && url != "about:blank") {
-                    if (selected == tab) tab.session.loadUri(url) else tab.pending = url
+            private fun recover(crashed: Boolean) {
+                if (tab.state == null && tab.url.isNotBlank() && tab.url != "about:blank") tab.pending = tab.url
+                if (crashed) {
+                    val now = SystemClock.elapsedRealtime()
+                    val again = tab.lastCrash != 0L && now - tab.lastCrash < 60_000
+                    tab.lastCrash = now
+                    if (again && selected == tab) {
+                        tab.crashed = true
+                        tab.loading = false
+                        tab.canGoBack = false
+                        tab.canGoForward = false
+                        return
+                    }
                 }
+                if (selected == tab && tabs.contains(tab)) select(tab)
             }
         }
 

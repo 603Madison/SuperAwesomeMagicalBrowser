@@ -20,16 +20,19 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import app.superawesomemagical.browser.ui.BrowserScreen
 import app.superawesomemagical.browser.ui.BrowserTheme
+import app.superawesomemagical.browser.ui.Notice
 import app.superawesomemagical.browser.ui.ScreenActions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebResponse
 
 class MainActivity : ComponentActivity(), BrowserHost {
     private val app get() = application as BrowserApplication
     private val browser get() = app.browser
-    private val messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val messages = MutableSharedFlow<Notice>(extraBufferCapacity = 4)
 
     private var filesPicked: ((List<Uri>) -> Unit)? = null
     private val pickOne = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -75,16 +78,42 @@ class MainActivity : ComponentActivity(), BrowserHost {
                     AndroidView(
                         factory = { context -> GeckoView(context) },
                         update = { view ->
-                            if (tab != null && view.session != tab.session) {
+                            // The tab's session, taken afresh when it was opened again: a session that was closed
+                            // (its page's process stopped) has nowhere to draw until a view acquires it again.
+                            val shown = view.tag as? Pair<*, *>
+                            val wanted = tab?.let { it.id to it.reopened }
+                            if (tab != null && (view.session != tab.session || shown != wanted)) {
                                 view.releaseSession()
                                 view.setSession(tab.session)
+                                view.tag = wanted
                             }
                         },
+                        // A view the layout no longer has (the screen grew past a phone's width, say) lets go of its
+                        // session, for the new one to take.
+                        onRelease = { view -> view.releaseSession() },
                         modifier = modifier,
                     )
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // What went wrong last time, if anything did, for the person to send on.
+        lifecycleScope.launch {
+            val report = withContext(Dispatchers.IO) { runCatching { CrashReports.collect(applicationContext) }.getOrNull() }
+            if (report != null) {
+                messages.emit(Notice("The browser stopped unexpectedly last time", "Share report") { shareReport(report) })
+            }
+        }
+    }
+
+    private fun shareReport(report: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, "SuperAwesomeMagical Browser crash report")
+            .putExtra(Intent.EXTRA_TEXT, report)
+        startActivity(Intent.createChooser(send, null))
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -151,7 +180,7 @@ class MainActivity : ComponentActivity(), BrowserHost {
     }
 
     override fun message(text: String) {
-        messages.tryEmit(text)
+        messages.tryEmit(Notice(text))
     }
 
     private fun share(title: String, url: String) {

@@ -58,6 +58,9 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -89,6 +92,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.superawesomemagical.browser.Address
@@ -98,6 +102,9 @@ import app.superawesomemagical.browser.History
 import app.superawesomemagical.browser.PageDialog
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
+
+/** A message at the bottom of the screen, with a button when there's something to do about it. */
+class Notice(val text: String, val action: String? = null, val onAction: (() -> Unit)? = null)
 
 /** What the screen asks of the activity: sharing and copying. */
 class ScreenActions(
@@ -113,7 +120,7 @@ class ScreenActions(
 fun BrowserScreen(
     browser: Browser,
     history: History,
-    messages: SharedFlow<String>,
+    messages: SharedFlow<Notice>,
     actions: ScreenActions,
     drawerOpen: Boolean = false,
     page: @Composable (Modifier) -> Unit,
@@ -121,7 +128,17 @@ fun BrowserScreen(
     val tab = browser.selected ?: return
     val sites by history.top.collectAsState()
     val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(messages) { messages.collect { snackbar.showSnackbar(it) } }
+    LaunchedEffect(messages) {
+        messages.collect { notice ->
+            val result = snackbar.showSnackbar(
+                notice.text,
+                actionLabel = notice.action,
+                withDismissAction = notice.action != null,
+                duration = if (notice.action != null) SnackbarDuration.Long else SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) notice.onAction?.invoke()
+        }
+    }
 
     // A Surface, so text and icons take the theme's colours wherever nothing else sets them.
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -145,6 +162,9 @@ fun BrowserScreen(
                     page(Modifier.fillMaxSize())
                     if (tab.isStart) {
                         StartPage(sites, onGo = { browser.go(it, tab) }, onRemove = history::remove)
+                    }
+                    if (tab.crashed) {
+                        Crashed(onReload = { browser.reload(tab) })
                     }
                     if (tab.loading && !tab.isStart) {
                         LinearProgressIndicator(
@@ -310,7 +330,17 @@ private fun Menu(browser: Browser, tab: BrowserTab, actions: ScreenActions) {
                 IconButton(onClick = { tab.session.goForward(); open = false }, enabled = tab.canGoForward) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward")
                 }
-                IconButton(onClick = { if (tab.loading) tab.session.stop() else tab.session.reload(); open = false }, enabled = !tab.isStart) {
+                IconButton(
+                    onClick = {
+                        when {
+                            tab.crashed -> browser.reload(tab)
+                            tab.loading -> tab.session.stop()
+                            else -> tab.session.reload()
+                        }
+                        open = false
+                    },
+                    enabled = !tab.isStart,
+                ) {
                     Icon(if (tab.loading) Icons.Rounded.Close else Icons.Rounded.Refresh, contentDescription = if (tab.loading) "Stop" else "Reload")
                 }
                 IconButton(onClick = { actions.share(tab.title, tab.url); open = false }, enabled = !tab.isStart) {
@@ -490,5 +520,26 @@ private fun PageDialogView(dialog: PageDialog, browser: Browser, actions: Screen
                 confirmButton = { TextButton(onClick = close) { Text("Close") } },
             )
         }
+    }
+}
+
+/** A page whose process keeps stopping: it waits to be asked before trying again. */
+@Composable
+private fun Crashed(onReload: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("This page stopped working", style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "It closed twice in a row, so it's waiting for you before trying again.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onReload) { Text("Reload") }
     }
 }
