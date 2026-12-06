@@ -53,7 +53,7 @@ stage() {
   rm -rf "$dest"
   install -d "$dest/usr/bin" "$dest$SHARE/fonts" "$dest/usr/share/applications" "$dest/usr/share/metainfo" "$dest$licenses"
   tar -xzf "$out/ladybird/ladybird-$system.tar.gz" -C "$dest"
-  test -x "$dest$LIB/ladybird/bin/Ladybird"
+  test -x "$dest$LIB/ladybird/bin/ladybird"
   install -D -m755 "$out/bitwarden/bw" "$dest$LIB/bitwarden/bw"
   # Only on the SHARE= line: the launcher's own sed of settings.json names @SHARE@ too.
   sed "/^SHARE=/s|@SHARE@|$SHARE|" "$here/linux/$APP" > "$dest/usr/bin/$APP"

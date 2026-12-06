@@ -28,7 +28,7 @@ from pathlib import Path
 
 LAUNCHER = "/usr/bin/superawesomemagicalbrowser"
 SHARE = "/usr/share/superawesomemagicalbrowser"
-LADYBIRD = "/usr/lib/superawesomemagicalbrowser/ladybird/bin/Ladybird"
+LADYBIRD = "/usr/lib/superawesomemagicalbrowser/ladybird/bin/ladybird"
 PROFILE = "superawesomemagical"
 START = f"file://{SHARE}/start/index.html"
 
@@ -278,7 +278,7 @@ def main():
                           SAMB_FAKE_BW_LOG=str(bw_log), SAMB_FAKE_BW_STATE=str(home / "bw-state"))
         port = 4444 + os.getpid() % 1000
         log = open(home / "webdriver.log", "w")
-        webdriver = subprocess.Popen([str(Path(LADYBIRD).with_name("WebDriver")), "--port", str(port),
+        webdriver = subprocess.Popen([str(Path(LADYBIRD).with_name("ladybird-driver")), "--port", str(port),
                                       "--profile", PROFILE, "--force-cpu-painting"],
                                      env=driver_env, stdout=log, stderr=log)
         driver = None

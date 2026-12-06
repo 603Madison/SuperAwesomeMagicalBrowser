@@ -6,7 +6,7 @@
 # yet, so anything changed in Ladybird's Settings stays changed.
 # (SAM_SHARE and SAM_LADYBIRD are for desktop/check.py, to try a build before it is installed.)
 SHARE=${SAM_SHARE:-@SHARE@}
-LADYBIRD=${SAM_LADYBIRD:-/usr/lib/superawesomemagicalbrowser/ladybird/bin/Ladybird}
+LADYBIRD=${SAM_LADYBIRD:-/usr/lib/superawesomemagicalbrowser/ladybird/bin/ladybird}
 PROFILE=superawesomemagical
 
 if [ ! -x "$LADYBIRD" ]; then

@@ -75,7 +75,7 @@ log "Installing into the package's layout"
 stage=/tmp/stage
 rm -rf "$stage"
 DESTDIR=$stage cmake --install Build --strip --component ladybird_Runtime
-test -x "$stage$prefix/bin/Ladybird"
+test -x "$stage$prefix/bin/ladybird"
 tar -czf "$out/ladybird-$system.tar.gz" -C "$stage" .
 
 if [ "$ID" = fedora ]; then

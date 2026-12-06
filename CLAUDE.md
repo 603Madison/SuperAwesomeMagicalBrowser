@@ -23,10 +23,12 @@ from one Ladybird release to the next, so keep them few and small.
 
 The owner needs a password manager to use a browser at all: Bitwarden must keep working.
 
-## How the edition works (Ladybird 2026.48)
+## How the edition works (Ladybird 2026.49)
 
 - The launcher (`desktop/linux/superawesomemagicalbrowser`) runs
-  `/usr/lib/superawesomemagicalbrowser/ladybird/bin/Ladybird --profile superawesomemagical`. When that profile has no
+  `/usr/lib/superawesomemagicalbrowser/ladybird/bin/ladybird --profile superawesomemagical` (Ladybird
+  renamed its executables in 2026.49: `Ladybird` became `ladybird`, `WebDriver` `ladybird-driver`, and the
+  helpers `ladybird-render`, `ladybird-net` and so on). When that profile has no
   `Settings.json` yet, it writes `edition/settings.json` there (with `@SHARE@` filled in), and
   first copies the Firefox-based versions' bookmarks (`~/.local/share/superawesomemagicalbrowser/profile`)
   into `Bookmarks.json` with `firefox-bookmarks.py`. After that the settings are the person's:
@@ -96,7 +98,7 @@ desktop/build.sh all && python3 desktop/check.py
 
 `check.py` checks the installed package (install the .deb or .rpm first): it runs the real
 launcher in a throwaway home with an old Firefox-based profile there, then drives Ladybird over
-its own WebDriver (W3C, `/usr/lib/superawesomemagicalbrowser/ladybird/bin/WebDriver`) in the same
+its own WebDriver (W3C, `/usr/lib/superawesomemagicalbrowser/ladybird/bin/ladybird-driver`) in the same
 profile, and starts Xvfb itself when there's no display. Bitwarden is checked with a stand-in
 `bw` (`SAMB_BITWARDEN_CLI`), with Ctrl+Shift+L and the master password typed through XTEST
 (it needs libXtst). Add a check when adding a feature. Look at the screenshots (`--screenshots
