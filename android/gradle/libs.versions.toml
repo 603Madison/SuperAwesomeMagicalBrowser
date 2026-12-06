@@ -1,17 +1,20 @@
 [versions]
 # Newer than the family's other apps (AGP 8.13): GeckoView 160 brings AndroidX libraries that
 # need compileSdk 37 and AGP 9.1 or later. AGP 9 compiles Kotlin itself (built-in Kotlin).
-agp = "9.5.1"
+agp = "9.5.3"
 kotlin = "2.4.21"
 coreKtx = "1.19.1"
 activityCompose = "1.13.0"
-lifecycle = "2.11.0"
-composeBom = "2026.09.00"
-coroutines = "1.10.2"
+lifecycle = "2.11.1"
+composeBom = "2026.11.01"
+coroutines = "1.11.0"
 junit = "4.13.2"
-robolectric = "4.17"
+robolectric = "4.18.1"
+# Security floor: AndroidX brings Guava 33.3 (CVE-2026-102554).
+guava = "33.8.0-android"
 
 [libraries]
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
