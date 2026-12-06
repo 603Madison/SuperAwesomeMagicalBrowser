@@ -36,7 +36,7 @@ jobs:
           - { name: Fedora, image: "registry.fedoraproject.org/fedora:44", system: fedora-44 }
           - { name: Ubuntu, image: "ubuntu:24.04", system: ubuntu-24.04 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: The Ladybird release we build
         id: v
@@ -55,7 +55,7 @@ jobs:
 
       - name: A build of the same Ladybird and patches
         id: built
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: out
           key: ${{ steps.v.outputs.built }}
@@ -70,7 +70,7 @@ jobs:
 
       - name: Restore the build cache
         if: steps.built.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/cache
           key: ${{ steps.v.outputs.key }}-${{ github.run_id }}
@@ -88,19 +88,19 @@ jobs:
 
       - name: Save the build cache
         if: always() && steps.built.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/cache
           key: ${{ steps.v.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Keep the build for next time
         if: steps.built.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: out
           key: ${{ steps.v.outputs.built }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ladybird-${{ matrix.system }}
           path: out/*

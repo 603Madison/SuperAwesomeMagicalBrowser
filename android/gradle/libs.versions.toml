@@ -2,11 +2,11 @@
 # Newer than the family's other apps (AGP 8.13): GeckoView 160 brings AndroidX libraries that
 # need compileSdk 37 and AGP 9.1 or later. AGP 9 compiles Kotlin itself (built-in Kotlin).
 agp = "9.5.3"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 coreKtx = "1.19.1"
 activityCompose = "1.13.0"
 lifecycle = "2.11.1"
-composeBom = "2026.11.01"
+composeBom = "2026.12.00"
 coroutines = "1.11.0"
 junit = "4.13.2"
 robolectric = "4.18.1"

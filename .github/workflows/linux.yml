@@ -49,7 +49,7 @@ jobs:
       promote: ${{ steps.v.outputs.promote }}
       bumped: ${{ steps.v.outputs.bumped }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,7 +101,7 @@ jobs:
     if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Download and check it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,7 +117,7 @@ jobs:
           unzip -o -j "$RUNNER_TEMP/$name" bw -d bitwarden
           chmod 755 bitwarden/bw
           bitwarden/bw --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: bitwarden-cli
           path: bitwarden/bw
@@ -127,10 +127,10 @@ jobs:
     needs: [version, ladybird, bitwarden]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { pattern: "ladybird-*", path: desktop/out/ladybird, merge-multiple: true }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: { name: bitwarden-cli, path: desktop/out/bitwarden }
       - name: The version to build
         run: |
@@ -138,7 +138,7 @@ jobs:
             -e "s/^LADYBIRD_VERSION=.*/LADYBIRD_VERSION=${{ needs.version.outputs.ladybird }}/" desktop/release.env
       - run: sudo apt-get update && sudo apt-get install -y rpm
       - run: desktop/build.sh all
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages
           compression-level: 0
@@ -158,15 +158,15 @@ jobs:
       image: ${{ matrix.image }}
       options: --shm-size=2g
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { name: packages }
       - name: Install the package and what the check needs
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y ./superawesomemagicalbrowser_*_amd64.deb xvfb imagemagick libxtst6
       - run: python3 desktop/check.py --screenshots screenshots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshots-${{ strategy.job-index }}
@@ -184,8 +184,8 @@ jobs:
       image: ${{ matrix.image }}
       options: --shm-size=2g
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { name: packages }
       - name: Install the package and what the check needs
         run: dnf install -y ./superawesomemagicalbrowser-*.x86_64.rpm xorg-x11-server-Xvfb python3 libXtst
@@ -204,8 +204,8 @@ jobs:
       PRERELEASE: ${{ inputs.prerelease }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { name: packages, path: dist }
       - name: Record the new Ladybird in desktop/release.env
         if: needs.version.outputs.bumped == 'true'

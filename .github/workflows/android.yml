@@ -46,7 +46,7 @@ jobs:
       publish: ${{ steps.v.outputs.publish }}
       bumped: ${{ steps.v.outputs.bumped }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         env:
           EVENT: ${{ github.event_name }}
@@ -94,10 +94,10 @@ jobs:
       GECKOVIEW: ${{ needs.version.outputs.geckoview }}
       RELEASE: ${{ needs.version.outputs.release }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "21" }
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
       - name: The version to build
         run: |
           sed -i -e "s/^FIREFOX_VERSION=.*/FIREFOX_VERSION=$FIREFOX/" -e "s/^GECKOVIEW_VERSION=.*/GECKOVIEW_VERSION=$GECKOVIEW/" \
@@ -125,12 +125,12 @@ jobs:
             cp "$apk" "dist/SuperAwesomeMagicalBrowser-$FIREFOX-$RELEASE-android-$abi.apk"
           done
           ls -la dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: apk
           path: dist/*.apk
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: android-screenshots
@@ -150,8 +150,8 @@ jobs:
       FIREFOX: ${{ needs.version.outputs.firefox }}
       GECKOVIEW: ${{ needs.version.outputs.geckoview }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { name: apk, path: dist }
       - name: Signing key
         run: |
