@@ -114,7 +114,12 @@ function show() {
     link.href = site.url;
     link.title = site.url;
     item.querySelector(".name").textContent = site.name;
-    item.querySelector(".letter").textContent = site.name.charAt(0).toUpperCase();
+    // The first character as a person sees it: an emoji or an accented letter can be several code units.
+    const name = site.name.trim();
+    const first = typeof Intl.Segmenter === "function"
+      ? new Intl.Segmenter().segment(name)[Symbol.iterator]().next().value?.segment ?? ""
+      : Array.from(name)[0] ?? "";
+    item.querySelector(".letter").textContent = first.toUpperCase();
     item.querySelector(".tile").dataset.tint = TINTS[i % TINTS.length];
     item.querySelector(".remove").addEventListener("click", () => {
       save(load().filter(s => s.url !== site.url));
@@ -149,8 +154,21 @@ $("add").addEventListener("submit", event => {
   show();
 });
 
-$("add-cancel").addEventListener("click", () => {
+function closeAdd() {
   $("add").hidden = true;
+  addButton()?.focus();
+}
+
+function addButton() {
+  return $("sites").querySelector(".add-link");
+}
+
+$("add-cancel").addEventListener("click", closeAdd);
+$("add").addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeAdd();
+  }
 });
 
 if (storage) document.documentElement.dataset.editable = "";
