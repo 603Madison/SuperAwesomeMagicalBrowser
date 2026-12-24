@@ -51,6 +51,11 @@ object Address {
         return host.removePrefix("www.")
     }
 
+    /** The kind of link [url] is ("tel", "mailto", "intent"...), as it can be shown to a person: at most 20 letters. */
+    fun scheme(url: String): String =
+        url.substringBefore(':', "").lowercase().takeIf { it.isNotEmpty() && it.length <= 20 && it.all { c -> c in 'a'..'z' || c in '0'..'9' || c in "+.-" } }
+            ?: "link"
+
     /** Whether [url] is a page the browser shows (rather than one for another app, like tel:). */
     fun isWeb(url: String): Boolean {
         val lower = url.lowercase()

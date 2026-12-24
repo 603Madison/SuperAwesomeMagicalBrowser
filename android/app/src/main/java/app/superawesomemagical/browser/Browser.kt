@@ -176,6 +176,7 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
         if (index < 0) return
         tabs.removeAt(index)
         tab.session.close()
+        if ((dialog as? PageDialog.LinkMenu)?.tab == tab) dialog = null
         if (selected == tab) {
             val next = tabs.firstOrNull { it.id == tab.openerId } ?: tabs.getOrNull(index) ?: tabs.getOrNull(index - 1)
             if (next != null) select(next) else newTab()
@@ -224,14 +225,16 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
         if (tabs.isNotEmpty()) return
         val array = runCatching { JSONArray(saved.getString("tabs", "[]")) }.getOrDefault(JSONArray())
         for (i in 0 until array.length()) {
-            val o = array.getJSONObject(i)
+            // Anything odd in what was saved is skipped rather than stopping the app from starting.
+            val o = array.optJSONObject(i) ?: continue
+            val url = o.optString("url").takeIf { it.isNotBlank() } ?: continue
             // NB: Only the tab that's shown opens its session now; the others open when they're picked.
             val tab = createTab(private = false, openerId = null)
-            tab.pending = o.getString("url")
+            tab.pending = url
             tab.title = o.optString("title")
             tabs.add(tab)
         }
-        val chosen = tabs.getOrNull(saved.getInt("selected", 0))
+        val chosen = tabs.getOrNull(saved.getInt("selected", 0)) ?: tabs.firstOrNull()
         if (chosen != null) select(chosen) else newTab()
     }
 
@@ -283,10 +286,21 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
                 tab.canGoForward = canGoForward
             }
 
-            // Links for other apps (tel:, mailto:, intent:, app stores...) go to them.
+            // Links for other apps (tel:, mailto:, intent:, app stores...) go to them: straight away after a tap or
+            // for an address typed in, otherwise only once the person says so, so a page can't throw them into
+            // another app (or an app store) by itself.
             override fun onLoadRequest(session: GeckoSession, request: NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? {
                 if (Address.isWeb(request.uri)) return null
-                host?.openElsewhere(request.uri)
+                val uri = request.uri
+                if (request.hasUserGesture || request.isDirectNavigation) {
+                    host?.openElsewhere(uri)
+                } else if (selected == tab && dialog == null) {
+                    val site = Address.host(tab.url).takeIf { it.isNotBlank() && ':' !in it && '/' !in it } ?: "This page"
+                    dialog = PageDialog.Confirm("Open another app?", "$site wants to open another app (${Address.scheme(uri)}).") { yes ->
+                        dialog = null
+                        if (yes) host?.openElsewhere(uri)
+                    }
+                }
                 return GeckoResult.fromValue(AllowOrDeny.DENY)
             }
 

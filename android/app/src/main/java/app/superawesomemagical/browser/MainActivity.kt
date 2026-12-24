@@ -158,6 +158,9 @@ class MainActivity : ComponentActivity(), BrowserHost {
                 addCategory(Intent.CATEGORY_BROWSABLE)
                 component = null
                 selector = null
+                // Nor with any flags or attached content of the page's choosing (URI grants, a new document...).
+                flags = 0
+                clipData = null
             }
         } else {
             Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)

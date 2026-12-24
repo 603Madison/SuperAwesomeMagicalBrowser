@@ -25,6 +25,14 @@ class AddressTest {
         assertEquals("tel:+15555550100", Address.toUrl("tel:+15555550100"))
     }
 
+    @Test fun linksForOtherAppsAreNamedByTheirKind() {
+        assertEquals("tel", Address.scheme("tel:+15555550100"))
+        assertEquals("intent", Address.scheme("INTENT://scan/#Intent;scheme=zxing;end"))
+        assertEquals("link", Address.scheme("no scheme at all"))
+        assertEquals("link", Address.scheme("<b>x</b>:y"))
+        assertEquals("link", Address.scheme("a".repeat(21) + ":x"))
+    }
+
     @Test fun localAddressesGetHttp() {
         assertEquals("http://localhost:8080", Address.toUrl("localhost:8080"))
         assertEquals("http://192.168.1.20/admin", Address.toUrl("192.168.1.20/admin"))
