@@ -92,6 +92,19 @@ object CrashReports {
             ApplicationExitInfo.REASON_ANR -> "froze (not responding)"
             ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "failed to start"
             ApplicationExitInfo.REASON_LOW_MEMORY -> "was stopped for memory while on screen"
+            ApplicationExitInfo.REASON_SIGNALED -> "was stopped by the system (signal ${exit.status})"
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "was stopped for using too much of the phone"
+            ApplicationExitInfo.REASON_EXIT_SELF -> "closed itself (status ${exit.status})"
+            ApplicationExitInfo.REASON_USER_REQUESTED -> "was closed by you"
+            ApplicationExitInfo.REASON_USER_STOPPED -> "was force-stopped"
+            ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "ended because something it needed did"
+            ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "was restarted for a permission change"
+            ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "was updated"
+            ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE -> "was restarted (app turned off or on)"
+            ApplicationExitInfo.REASON_FREEZER -> "was stopped while frozen in the background"
+            ApplicationExitInfo.REASON_MEMORY_LIMITER -> "was stopped for using too much memory"
+            ApplicationExitInfo.REASON_ANOMALY -> "was stopped for behaving oddly"
+            ApplicationExitInfo.REASON_OTHER -> "was stopped by the system"
             else -> "ended (reason ${exit.reason})"
         }
         appendLine("${time.format(Date(exit.timestamp))}: ${exit.processName} $reason")
@@ -103,6 +116,7 @@ object CrashReports {
             ApplicationExitInfo.REASON_ANR -> trace.decodeToString().lineSequence().take(150).forEach { appendLine("  $it") }
             // A native crash's is a tombstone in protobuf; the frames' names are readable strings in it.
             ApplicationExitInfo.REASON_CRASH_NATIVE -> nativeFrames(trace).forEach { appendLine("  $it") }
+            else -> Unit // no other kind of exit leaves a trace worth reading
         }
     }
 

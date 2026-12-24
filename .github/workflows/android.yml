@@ -45,6 +45,7 @@ jobs:
       build: ${{ steps.v.outputs.build }}
       publish: ${{ steps.v.outputs.publish }}
       bumped: ${{ steps.v.outputs.bumped }}
+      firefox_release: ${{ steps.v.outputs.firefox_release }}
     steps:
       - uses: actions/checkout@v7
       - id: v
@@ -54,19 +55,25 @@ jobs:
           SIGNED: ${{ secrets.RELEASE_KEYSTORE_BASE64 != '' }}
         run: |
           source android/release.env
-          ff=$FIREFOX_VERSION gv=$GECKOVIEW_VERSION rel=$RELEASE build=true publish=false bumped=false
+          ff=$FIREFOX_VERSION gv=$GECKOVIEW_VERSION rel=$RELEASE build=true publish=false bumped=false firefox_release=$FIREFOX_VERSION
           if [ "$EVENT" = schedule ]; then
             if [ "$SIGNED" != true ]; then
               echo "No signing key yet (RELEASE_KEYSTORE_BASE64), so nothing to release"
               build=false
             else
+              # Firefox's newest release (162.0.2, say). GeckoView publishes every release build of a Firefox
+              # version, dot releases included, as <major>.0.<build ID>: 162.0.2 is a newer 162.0 build, never
+              # a "162.0.2.<build ID>". So follow the newest build of the newest major, and since the app's
+              # version is FIREFOX_VERSION-RELEASE, raise RELEASE for a newer build of the same major.
               latest=$(curl -fsSL --retry 5 https://product-details.mozilla.org/1.0/firefox_versions.json | jq -r .LATEST_FIREFOX_VERSION)
-              newest=$(printf '%s\n%s\n' "$ff" "$latest" | sort -V | tail -1)
+              major=${latest%%.*}
               latest_gv=$(curl -fsSL --retry 5 https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview/maven-metadata.xml |
-                grep -o "<version>$latest\.[0-9]*</version>" | sed 's/<[^>]*>//g' | sort -V | tail -1)
-              if [ "$latest" != "$ff" ] && [ "$newest" = "$latest" ] && [ -n "$latest_gv" ]; then
-                echo "GeckoView $latest_gv is out (we have $gv)"
-                ff=$latest gv=$latest_gv rel=1 publish=true bumped=true
+                grep -oE "<version>$major\.0\.[0-9]{14}</version>" | sed 's/<[^>]*>//g' | sort -V | tail -1)
+              if [ -n "$latest_gv" ] && [ "$latest_gv" != "$gv" ] && [ "$(printf '%s\n%s\n' "$gv" "$latest_gv" | sort -V | tail -1)" = "$latest_gv" ]; then
+                echo "GeckoView $latest_gv is out, for Firefox $latest (we have $gv)"
+                if [ "$major.0" = "$ff" ]; then rel=$((RELEASE + 1)); else rel=1; fi
+                ff=$major.0 gv=$latest_gv firefox_release=$latest publish=true bumped=true
+                while git ls-remote --exit-code --tags origin "refs/tags/android-v$ff-$rel" >/dev/null; do rel=$((rel + 1)); done
               else
                 echo "Still on the newest GeckoView ($gv)"
                 build=false
@@ -81,7 +88,7 @@ jobs:
           fi
           {
             echo "firefox=$ff"; echo "geckoview=$gv"; echo "release=$rel"; echo "version=$ff-$rel"
-            echo "build=$build"; echo "publish=$publish"; echo "bumped=$bumped"
+            echo "build=$build"; echo "publish=$publish"; echo "bumped=$bumped"; echo "firefox_release=$firefox_release"
           } | tee -a "$GITHUB_OUTPUT"
 
   build:
@@ -149,6 +156,8 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       FIREFOX: ${{ needs.version.outputs.firefox }}
       GECKOVIEW: ${{ needs.version.outputs.geckoview }}
+      RELEASE: ${{ needs.version.outputs.release }}
+      FIREFOX_RELEASE: ${{ needs.version.outputs.firefox_release }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -163,7 +172,7 @@ jobs:
         if: needs.version.outputs.bumped == 'true'
         run: |
           sed -i -e "s/^FIREFOX_VERSION=.*/FIREFOX_VERSION=$FIREFOX/" -e "s/^GECKOVIEW_VERSION=.*/GECKOVIEW_VERSION=$GECKOVIEW/" \
-            -e "s/^RELEASE=.*/RELEASE=1/" android/release.env
+            -e "s/^RELEASE=.*/RELEASE=$RELEASE/" android/release.env
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "Android: follow GeckoView $GECKOVIEW"
@@ -174,7 +183,7 @@ jobs:
           sha256sum *.apk > SHA256SUMS
           notes=$(mktemp)
           printf 'SuperAwesomeMagical Browser for Android on GeckoView %s ([Firefox %s release notes](https://www.mozilla.org/firefox/android/%s/releasenotes/)).\n\nInstall the `arm64-v8a` APK on a phone (the `x86_64` one is for the emulator and Chromebooks).\n' \
-            "$GECKOVIEW" "$FIREFOX" "$FIREFOX" > "$notes"
+            "$GECKOVIEW" "$FIREFOX_RELEASE" "$FIREFOX_RELEASE" > "$notes"
           gh release create "android-v$VERSION" --target "$(git rev-parse HEAD)" --latest=false \
             --title "SuperAwesomeMagical Browser for Android $VERSION" --notes-file "$notes" *
 
