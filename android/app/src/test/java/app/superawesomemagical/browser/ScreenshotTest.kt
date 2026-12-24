@@ -66,9 +66,10 @@ class ScreenshotTest {
         return browser to history
     }
 
-    private fun render(start: Boolean, drawer: Boolean = false, crashed: Boolean = false) {
+    private fun render(start: Boolean, drawer: Boolean = false, crashed: Boolean = false, finding: Boolean = false) {
         val (browser, history) = browser(start)
         browser.selected?.crashed = crashed
+        browser.selected?.finding = finding
         compose.setContent {
             BrowserTheme {
                 BrowserScreen(browser, history, MutableSharedFlow(), ScreenActions({ _, _ -> }, {}), drawerOpen = drawer) { modifier ->
@@ -109,6 +110,8 @@ class ScreenshotTest {
     }
 
     @Test fun startLight() { render(start = true); save("start-light") }
+
+    @Test fun findInPage() { render(start = false, finding = true); save("find-light") }
 
     @Config(qualifiers = "+night")
     @Test fun startDark() { render(start = true); save("start-dark") }

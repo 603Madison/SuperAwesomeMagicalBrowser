@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /*
- * The two icons the small core Material set lacks, drawn in its rounded style (2dp strokes on a
+ * The icons the small core Material set lacks, drawn in its rounded style (2dp strokes on a
  * 24dp grid). The extended set would add ~40 MB of code to the app for them.
  */
 
@@ -63,5 +63,27 @@ val CopyGlyph: ImageVector = glyph("Copy") {
         arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 4f, y1 = 5f)
         verticalLineTo(14.5f)
         arcTo(1.5f, 1.5f, 0f, isMoreThanHalf = false, isPositiveArc = false, x1 = 5.5f, y1 = 16f)
+    }
+}
+
+/** A screen on a stand: the desktop version of sites. */
+val DesktopGlyph: ImageVector = glyph("Desktop") {
+    stroked {
+        moveTo(5f, 4f)
+        horizontalLineTo(19f)
+        arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 21f, y1 = 6f)
+        verticalLineTo(14f)
+        arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 19f, y1 = 16f)
+        horizontalLineTo(5f)
+        arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 3f, y1 = 14f)
+        verticalLineTo(6f)
+        arcTo(2f, 2f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 5f, y1 = 4f)
+        close()
+    }
+    stroked {
+        moveTo(12f, 16f)
+        verticalLineTo(20f)
+        moveTo(8f, 20f)
+        horizontalLineTo(16f)
     }
 }

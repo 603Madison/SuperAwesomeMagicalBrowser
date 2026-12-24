@@ -44,6 +44,13 @@ class BrowserTab(val id: Long, val session: GeckoSession, val private: Boolean, 
      */
     var reopened by mutableIntStateOf(0)
 
+    /** Find in page: whether its bar is open, and what it found ("2 of 7", "Not found", or nothing yet). */
+    var finding by mutableStateOf(false)
+    var found by mutableStateOf("")
+
+    /** The desktop version of sites: a desktop browser's user agent and a desktop-width page. */
+    var desktop by mutableStateOf(false)
+
     /** The page's process stopped twice in a minute: the tab waits for Reload rather than trying again and again. */
     var crashed by mutableStateOf(false)
     internal var lastCrash = 0L
@@ -183,6 +190,47 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
         }
     }
 
+    // ---- Find in page ----
+
+    fun startFinding(tab: BrowserTab) {
+        tab.finding = true
+        tab.found = ""
+    }
+
+    /** Finds [text] in the page, the next match each time it's asked again (the one before with [backwards]). */
+    fun find(tab: BrowserTab, text: String, backwards: Boolean = false) {
+        if (!tab.session.isOpen) return
+        val finder = tab.session.finder
+        if (text.isEmpty()) {
+            finder.clear()
+            tab.found = ""
+            return
+        }
+        finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL or GeckoSession.FINDER_DISPLAY_DRAW_LINK_OUTLINE
+        val flags = if (backwards) GeckoSession.FINDER_FIND_BACKWARDS else GeckoSession.FINDER_FIND_FORWARD
+        finder.find(text, flags).accept { result ->
+            if (result == null || !tab.finding) return@accept
+            tab.found = if (result.found && result.total > 0) "${result.current} of ${result.total}" else "Not found"
+        }
+    }
+
+    fun stopFinding(tab: BrowserTab) {
+        tab.finding = false
+        tab.found = ""
+        if (tab.session.isOpen) tab.session.finder.clear()
+    }
+
+    // ---- The desktop version of sites ----
+
+    fun setDesktop(tab: BrowserTab, desktop: Boolean) {
+        tab.desktop = desktop
+        tab.session.settings.userAgentMode =
+            if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        tab.session.settings.viewportMode =
+            if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        if (tab.session.isOpen && !tab.isStart) tab.session.reload()
+    }
+
     /** Opens what was typed in the address bar or the start page's search box. */
     fun go(input: String, tab: BrowserTab? = selected) {
         val url = Address.toUrl(input) ?: return
@@ -201,6 +249,7 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
         val tab = selected ?: return false
         when {
             fullScreen -> tab.session.exitFullScreen()
+            tab.finding -> stopFinding(tab)
             !tab.session.isOpen -> return false
             tab.canGoBack -> tab.session.goBack()
             tab.openerId != null && tabs.any { it.id == tab.openerId } -> close(tab)
@@ -273,6 +322,7 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
                 perms: List<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean,
             ) {
+                if (tab.finding && (url ?: "") != tab.url) stopFinding(tab)
                 tab.url = url ?: ""
                 tab.openedByPage = false
                 if (tab.url.isBlank() || tab.url == "about:blank") tab.title = ""
@@ -308,6 +358,7 @@ class Browser(private val context: Context, private val runtimeProvider: () -> G
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
                 val opened = createTab(tab.private, tab.id)
                 opened.openedByPage = true
+                if (tab.desktop) setDesktop(opened, true)
                 add(opened, select = true, openerId = tab.id)
                 return GeckoResult.fromValue(opened.session)
             }

@@ -13,13 +13,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -39,12 +39,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -59,12 +62,12 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Button
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
@@ -80,6 +83,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -87,13 +91,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.superawesomemagical.browser.Address
@@ -162,6 +170,9 @@ fun BrowserScreen(
                         showTabsButton = !wide,
                         onTabs = { scope.launch { drawer.open() } },
                     )
+                }
+                AnimatedVisibility(tab.finding && !browser.fullScreen) {
+                    FindBar(browser, tab)
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     page(Modifier.fillMaxSize())
@@ -358,9 +369,82 @@ private fun Menu(browser: Browser, tab: BrowserTab, actions: ScreenActions) {
             MenuItem("New tab", Icons.Rounded.Add) { browser.newTab(); open = false }
             MenuItem("New private tab", PrivateGlyph) { browser.newTab(private = true); open = false }
             MenuItem("Close tab", Icons.Rounded.Close) { browser.close(tab); open = false }
+            if (!tab.isStart) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                MenuItem("Find in page", Icons.Rounded.Search) { browser.startFinding(tab); open = false }
+                DropdownMenuItem(
+                    text = { Text("Desktop site", style = MaterialTheme.typography.bodyLarge) },
+                    leadingIcon = { Icon(DesktopGlyph, contentDescription = null) },
+                    trailingIcon = { Switch(checked = tab.desktop, onCheckedChange = null, modifier = Modifier.scale(0.8f)) },
+                    onClick = { browser.setDesktop(tab, !tab.desktop); open = false },
+                    modifier = Modifier.semantics { stateDescription = if (tab.desktop) "On" else "Off" },
+                )
+            }
             if (sends) {
                 MenuItem("Send to device", Icons.AutoMirrored.Rounded.Send) { actions.sendToDevice(tab.title, tab.url); open = false }
             }
+        }
+    }
+}
+
+// ---- Find in page ----
+
+@Composable
+private fun FindBar(browser: Browser, tab: BrowserTab) {
+    val scheme = MaterialTheme.colorScheme
+    val requester = remember { FocusRequester() }
+    var text by remember(tab.id) { mutableStateOf("") }
+    LaunchedEffect(tab.id) { requester.requestFocus() }
+    Row(
+        Modifier.fillMaxWidth().background(scheme.background).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value = text,
+            onValueChange = {
+                text = it
+                browser.find(tab, it)
+            },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
+            cursorBrush = SolidColor(scheme.primary),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
+            keyboardActions = KeyboardActions(onSearch = { browser.find(tab, text) }),
+            modifier = Modifier.weight(1f).focusRequester(requester),
+            decorationBox = { inner ->
+                Row(
+                    Modifier.fillMaxWidth().height(40.dp).clip(CircleShape)
+                        .background(scheme.surfaceContainer)
+                        .border(1.dp, scheme.outlineVariant, CircleShape)
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (text.isEmpty()) {
+                            Text("Find in page", style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant, maxLines = 1)
+                        }
+                        inner()
+                    }
+                    if (tab.found.isNotEmpty()) {
+                        Text(
+                            tab.found, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                            color = if (tab.found == "Not found") scheme.error else scheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                }
+            },
+        )
+        IconButton(onClick = { browser.find(tab, text, backwards = true) }, enabled = text.isNotEmpty()) {
+            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous match")
+        }
+        IconButton(onClick = { browser.find(tab, text) }, enabled = text.isNotEmpty()) {
+            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match")
+        }
+        IconButton(onClick = { browser.stopFinding(tab) }) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close find in page")
         }
     }
 }
