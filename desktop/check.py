@@ -101,6 +101,7 @@ LOGIN = {"username": "aurora", "password": "p@ss \"w0rd\" </script> ✨"}
 
 EMAIL = "aurora"  # typed through X, which here can only type letters and digits easily
 DEVICE_CODE = "246810"
+GENERATED = "Gen3rated-Passw0rd!x"
 
 # Starts signed out. Signing in asks for the code Bitwarden emails to confirm a new device, as it does for accounts
 # without two-step login, as a question on bw's input; the vault then locks when the test says so.
@@ -147,6 +148,10 @@ elif args[:2] == ["list", "items"]:
     url = args[args.index("--url") + 1]
     items = [{"type": 1, "id": "1", "name": "Aurora forum", "login": dict(%(login)r, totp=None)}] if url.startswith(%(origin)r) else []
     print(json.dumps(items))
+elif args[:1] == ["generate"]:
+    if args != ["generate", "--uppercase", "--lowercase", "--number", "--special", "--length", "20"]:
+        sys.exit("unexpected generate: " + " ".join(args))
+    print(%(generated)r)
 elif args in (["sync"], ["lock"]):
     pass
 else:
@@ -292,7 +297,7 @@ def main():
         fake_bw = home / "bw"
         origin = page.rsplit("/", 1)[0]
         fake_bw.write_text(FAKE_BW % {"master": MASTER_PASSWORD, "login": LOGIN, "origin": origin, "email": EMAIL,
-                                      "code": DEVICE_CODE})
+                                      "code": DEVICE_CODE, "generated": GENERATED})
         fake_bw.chmod(0o755)
         bw_log = home / "bw.log"
         driver_env = dict(env, FONTCONFIG_FILE=f"{SHARE}/fonts.conf", SAMB_BITWARDEN_CLI=str(fake_bw),
@@ -467,7 +472,18 @@ def bitwarden(driver, page, bw_log, home, shots):
     check("Bitwarden fills nothing in on a site it has no login for", untouched == "", untouched)
     if shots:
         subprocess.run(["import", "-window", "root", str(shots / "bitwarden.png")], check=False)
+
+    # Signing up there: "New password" (Alt+N) puts a new one from Bitwarden on the clipboard, to paste into the page.
+    x.keys("Alt_L", "n")
+    time.sleep(3)
     x.keys("Escape")
+    time.sleep(1)
+    x.click(700, 450)
+    driver.js("""document.getElementById("pass").focus()""")
+    x.keys("Control_L", "v")
+    time.sleep(1)
+    pasted = driver.js("""return document.getElementById("pass").value""")
+    check("Bitwarden makes a new password for signing up, ready to paste", pasted == GENERATED, pasted)
 
 
 if __name__ == "__main__":

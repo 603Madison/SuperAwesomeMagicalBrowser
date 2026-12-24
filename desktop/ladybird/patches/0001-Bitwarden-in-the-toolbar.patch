@@ -26,10 +26,10 @@ index a667443a..efae2870 100644
      view_commands! { enqueue_input {
 diff --git a/UI/Qt/Bitwarden.cpp b/UI/Qt/Bitwarden.cpp
 new file mode 100644
-index 00000000..0f141e2c
+index 00000000..8ae38ead
 --- /dev/null
 +++ b/UI/Qt/Bitwarden.cpp
-@@ -0,0 +1,899 @@
+@@ -0,0 +1,943 @@
 +/*
 + * Copyright (c) 2026, SuperAwesomeMagical Browser
 + *
@@ -55,6 +55,7 @@ index 00000000..0f141e2c
 +#include <QJsonObject>
 +#include <QLabel>
 +#include <QLineEdit>
++#include <QMimeData>
 +#include <QProcessEnvironment>
 +#include <QRegularExpression>
 +#include <QPushButton>
@@ -455,6 +456,14 @@ index 00000000..0f141e2c
 +{
 +    run({ "get", "totp", id }, {}, [callback = AK::move(callback)](Result result) {
 +        callback(result.ok ? first_line(result.output) : QString {});
++    });
++}
++
++void BitwardenClient::generate(Function<void(QString)> callback)
++{
++    run({ "generate", "--uppercase", "--lowercase", "--number", "--special", "--length", "20" }, {}, [callback = AK::move(callback)](Result result) {
++        auto password = result.ok ? first_line(result.output) : QString {};
++        callback(password.length() >= 12 ? password : QString {});
 +    });
 +}
 +
@@ -868,7 +877,8 @@ index 00000000..0f141e2c
 +        auto text = login.name;
 +        if (!login.username.isEmpty())
 +            text += " · " + login.username;
-+        auto* button = new_button(m_body, text, false);
++        // A button reads "&" as the start of a keyboard shortcut: "Tom & Jerry" has to be "Tom && Jerry".
++        auto* button = new_button(m_body, QString(text).replace('&', "&&"), false);
 +        button->setToolTip(text);
 +        button->setStyleSheet("text-align: left;");
 +        QObject::connect(button, &QPushButton::clicked, this, [this, login] { fill(login); });
@@ -891,12 +901,46 @@ index 00000000..0f141e2c
 +        close();
 +    });
 +    row->addWidget(vault);
++    auto* generate = new_button(m_body, "&New password", false);
++    generate->setToolTip("A strong new password on the clipboard, for signing up (Alt+N)");
++    QObject::connect(generate, &QPushButton::clicked, this, [this] { generate_password(); });
++    row->addWidget(generate);
 +    row->addStretch(1);
 +    auto* done = new_button(m_body, "Done", true);
 +    QObject::connect(done, &QPushButton::clicked, this, [this] { close(); });
 +    row->addWidget(done);
 +    layout.addLayout(row);
 +    finish_body();
++}
++
++// As Bitwarden's own extension does: a copied secret is marked so clipboard managers don't keep it (KDE's and others
++// honour x-kde-passwordManagerHint), and taken off the clipboard after a minute unless something else has replaced it.
++static void copy_secret(QString const& secret)
++{
++    auto* data = new QMimeData;
++    data->setText(secret);
++    data->setData("x-kde-passwordManagerHint", "secret");
++    QApplication::clipboard()->setMimeData(data);
++    QTimer::singleShot(60'000, QApplication::instance(), [secret] {
++        auto* clipboard = QApplication::clipboard();
++        if (clipboard->text() == secret)
++            clipboard->clear();
++    });
++}
++
++void PasswordPopover::generate_password()
++{
++    auto generation = m_generation;
++    BitwardenClient::the().generate([this, popover = QPointer(this), generation](QString password) {
++        if (!popover || generation != m_generation)
++            return;
++        if (password.isEmpty()) {
++            show_message("New password", "Bitwarden couldn't make a password.");
++            return;
++        }
++        copy_secret(password);
++        show_message("New password", "A strong new password is copied, ready to paste into the page. Once you've signed up, save it in your vault (Open vault), or it's gone in a minute.");
++    });
 +}
 +
 +void PasswordPopover::fill(BitwardenLogin const& login)
@@ -919,7 +963,7 @@ index 00000000..0f141e2c
 +        if (!popover || generation != m_generation)
 +            return;
 +        if (!code.isEmpty())
-+            QApplication::clipboard()->setText(code);
++            copy_secret(code);
 +        show_message("Filled in", code.isEmpty() ? "The verification code couldn't be copied." : "The verification code is copied, ready to paste.");
 +        QTimer::singleShot(2500, this, [this, popover = QPointer(this), generation = m_generation] {
 +            if (popover && generation == m_generation)
@@ -931,10 +975,10 @@ index 00000000..0f141e2c
 +}
 diff --git a/UI/Qt/Bitwarden.h b/UI/Qt/Bitwarden.h
 new file mode 100644
-index 00000000..caaba991
+index 00000000..b27e5769
 --- /dev/null
 +++ b/UI/Qt/Bitwarden.h
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,167 @@
 +/*
 + * Copyright (c) 2026, SuperAwesomeMagical Browser
 + *
@@ -1015,6 +1059,8 @@ index 00000000..caaba991
 +    void unlock(QString password, Function<void(QString error)>);
 +    void logins_for(QString url, Function<void(QList<BitwardenLogin>, QString error)>);
 +    void totp(QString id, Function<void(QString code)>);
++    // A new random password (20 characters: letters, digits and symbols), for a page that signs people up.
++    void generate(Function<void(QString password)>);
 +    void lock();
 +    void sign_out(Function<void()>);
 +
@@ -1083,6 +1129,7 @@ index 00000000..caaba991
 +    void show_logins(QList<BitwardenLogin> const&);
 +    void look_up();
 +    void fill(BitwardenLogin const&);
++    void generate_password();
 +    QLabel* add_label(QVBoxLayout&, QString const&, char const* object_name);
 +
 +    QPointer<Tab> m_tab;

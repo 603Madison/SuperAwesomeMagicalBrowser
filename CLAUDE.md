@@ -69,8 +69,17 @@ The owner needs a password manager to use a browser at all: Bitwarden must keep 
   The session key lives only in memory and goes to `bw` in `BW_SESSION`; master passwords go in
   `SAMB_BW_PASSWORD` (`--passwordenv`), never on a command line. The fill script checks
   `location.origin` against the page the login was looked up for, and takes its values as JSON.
+  Secrets put on the clipboard (verification codes, **New password**'s `bw generate`) go through
+  `copy_secret`: marked `x-kde-passwordManagerHint: secret` and cleared after a minute if unchanged.
+  Since 2026.52 Ladybird shows all tooltips and labels as plain text (`PlainText.h`); button text
+  still needs `&` doubled, or it's read as a shortcut.
+- Ladybird 2026.52 moved the hub's handling of the interface's messages to Rust: a new
+  `view_*` message in `HubServer.ipc` needs an entry in `Services/Hub/Rust/src/commands.rs`
+  (`view_commands!`, in the group whose lookup fits: `accepting_input` for a person's action); the
+  C++ glue that calls the view's method of the same name is generated.
 - Security: Ladybird publishes advisories at github.com/LadybirdBrowser/ladybird/security. Every
-  one up to Nov 2026 is fixed in 2026.48.0 (GHSA-3v9p-556w-v6vp only from 2026.48.0). Following
+  one up to Nov 2026 is fixed in 2026.48.0 (GHSA-3v9p-556w-v6vp only from 2026.48.0), and the 37
+  published from 28 Nov to 15 Dec 2026 came out before 2026.52.0 (22 Dec), which has them. Following
   releases quickly is what keeps the browser patched; backport a fix as a patch only if a release
   is slow to come.
 

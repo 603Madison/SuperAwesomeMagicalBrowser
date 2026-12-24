@@ -19,7 +19,9 @@ Ubuntu-based), and an Android app in the same look.
   your login for the site you're on; with several, you pick one. Sign in once with your email and
   master password (and two-step code) or an API key, on bitwarden.com, bitwarden.eu or your own
   server (Vaultwarden too); after that it only asks for your master password. Its verification
-  code is copied for you as the login is filled in.
+  code is copied for you as the login is filled in. Signing up somewhere? **New password** (Alt+N
+  in the panel) copies a strong new one to paste in. Codes and passwords leave the clipboard after
+  a minute, and clipboard managers are asked not to keep them.
 - **Ecosia** is the search engine (change it in Settings).
 - **Quiet.** Ads and trackers blocked, Global Privacy Control on. Ladybird has no telemetry.
 - **Kept up to date.** A new Ladybird release is built, checked and released here within hours.
