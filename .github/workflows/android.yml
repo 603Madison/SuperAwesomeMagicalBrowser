@@ -177,3 +177,38 @@ jobs:
             "$GECKOVIEW" "$FIREFOX" "$FIREFOX" > "$notes"
           gh release create "android-v$VERSION" --target "$(git rev-parse HEAD)" --latest=false \
             --title "SuperAwesomeMagical Browser for Android $VERSION" --notes-file "$notes" *
+
+  # As the Linux workflow does for Ladybird: one open issue while following GeckoView fails, closed once it works.
+  report:
+    name: Say whether following GeckoView is stuck
+    needs: [version, build, release]
+    if: always() && github.event_name == 'schedule' && needs.version.outputs.bumped == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GECKOVIEW: ${{ needs.version.outputs.geckoview }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      RESULTS: "Build=${{ needs.build.result }} Release=${{ needs.release.result }}"
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          title="Following GeckoView is stuck"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq "[.[] | select(.pull_request == null and .title == \"$title\")][0].number // empty")
+          if [[ "$RESULTS" == *Release=success* ]]; then
+            if [ -n "$number" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="Followed GeckoView $GECKOVIEW: built, tested and released ($RUN). Closing."
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed -f state_reason=completed
+            fi
+            exit 0
+          fi
+          failed=$(tr ' ' '\n' <<<"$RESULTS" | grep -v '=success$\|=skipped$' | cut -d= -f1 | paste -sd, - | sed 's/,/, /g')
+          what="GeckoView $GECKOVIEW couldn't be followed: these steps failed: ${failed:-none named}. Run: $RUN"
+          hint="GeckoView's API changes between versions: check the app against geckoview-<version>-sources.jar (CLAUDE.md, The Android app), raise android/release.env, and release."
+          if [ -z "$number" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$what"$'\n\n'"$hint"
+          elif ! gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments?per_page=100" --jq '.[].body' | grep -qF "GeckoView $GECKOVIEW couldn't"; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$what"
+          fi

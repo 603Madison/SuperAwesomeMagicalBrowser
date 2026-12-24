@@ -8,6 +8,7 @@
 #   SuperAwesomeMagicalLinux's image installs; run again with "release" alone to make it the latest.
 # - Every six hours: if Ladybird has a newer release, build it with our patches, check it, release it as the latest
 #   and commit the new LADYBIRD_VERSION and VERSION to desktop/release.env. Ladybird's security fixes come this way.
+#   If that fails (usually: our patch no longer applies), an issue titled "Following Ladybird is stuck" says so.
 name: Linux
 
 on:
@@ -247,3 +248,47 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - run: gh release edit "v${{ needs.version.outputs.version }}" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+
+  # A scheduled follow that fails (most often because Ladybird changed code our patch touches, so it no longer
+  # applies) would otherwise only show as red runs every six hours. This keeps one open issue saying so, with a
+  # comment for each new Ladybird release that fails too, and closes it once a follow goes through.
+  report:
+    name: Say whether following Ladybird is stuck
+    needs: [version, ladybird, bitwarden, build, test-deb, test-rpm, release]
+    if: always() && github.event_name == 'schedule' && needs.version.outputs.bumped == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LADYBIRD: ${{ needs.version.outputs.ladybird }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      RESULTS: >-
+        Ladybird=${{ needs.ladybird.result }}
+        Bitwarden=${{ needs.bitwarden.result }}
+        Packages=${{ needs.build.result }}
+        Ubuntu=${{ needs.test-deb.result }}
+        Fedora=${{ needs.test-rpm.result }}
+        Release=${{ needs.release.result }}
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          title="Following Ladybird is stuck"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq "[.[] | select(.pull_request == null and .title == \"$title\")][0].number // empty")
+          if [[ "$RESULTS" == *Release=success* ]]; then
+            if [ -n "$number" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="Followed Ladybird $LADYBIRD: built, checked and released ($RUN). Closing."
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$number" -f state=closed -f state_reason=completed
+            fi
+            exit 0
+          fi
+          failed=$(tr ' ' '\n' <<<"$RESULTS" | grep -v '=success$\|=skipped$' | cut -d= -f1 | paste -sd, - | sed 's/,/, /g')
+          what="Ladybird $LADYBIRD couldn't be followed: these steps failed: ${failed:-none named}. Run: $RUN"
+          hint="When the Ladybird step fails, desktop/ladybird/patches usually no longer applies to the new release: rebase it as CLAUDE.md (Our Ladybird) says, raise LADYBIRD_VERSION and VERSION in desktop/release.env, and release."
+          if [ -z "$number" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$what"$'\n\n'"$hint"
+          elif ! gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments?per_page=100" --jq '.[].body' | grep -qF "Ladybird $LADYBIRD couldn't"; then
+            # Once per Ladybird release, not every six hours.
+            gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$what"
+          fi
