@@ -1,49 +1,32 @@
-diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
-index 59f6cdd4b..f598377e4 100644
---- a/Services/Hub/ConnectionFromUI.cpp
-+++ b/Services/Hub/ConnectionFromUI.cpp
-@@ -1594,6 +1594,13 @@ void ConnectionFromUI::view_find_in_page_end(u64 view_id)
-     }
- }
- 
-+// SuperAwesomeMagical Browser: Bitwarden fills a login in with a script.
-+void ConnectionFromUI::view_run_javascript(u64 view_id, String source)
-+{
-+    if (auto* view = find_view_accepting_input(view_id))
-+        view->run_javascript(source);
-+}
-+
- void ConnectionFromUI::view_report_website_issue(u64 view_id)
- {
-     if (auto* view = find_view(view_id)) {
-diff --git a/Services/Hub/ConnectionFromUI.h b/Services/Hub/ConnectionFromUI.h
-index cffaffed3..844809f76 100644
---- a/Services/Hub/ConnectionFromUI.h
-+++ b/Services/Hub/ConnectionFromUI.h
-@@ -257,6 +257,7 @@ private:
-     virtual void view_find_in_page_previous_match(u64 view_id) override;
-     virtual void view_find_in_page_end(u64 view_id) override;
-     virtual void view_report_website_issue(u64 view_id) override;
-+    virtual void view_run_javascript(u64 view_id, String source) override;
-     virtual void view_request_accessibility_tree(u64 view_id) override;
-     virtual void view_perform_accessibility_action(u64 view_id, i64 node_id, String action, Optional<double> value) override;
-     virtual void view_clear_node_picker(u64 view_id) override;
 diff --git a/Services/Hub/HubServer.ipc b/Services/Hub/HubServer.ipc
-index 159f1ad1f..3ca808976 100644
+index c36dc425..25b19483 100644
 --- a/Services/Hub/HubServer.ipc
 +++ b/Services/Hub/HubServer.ipc
-@@ -356,6 +356,8 @@ endpoint HubServer
+@@ -369,6 +369,8 @@ endpoint HubServer
      view_find_in_page_previous_match(u64 view_id) =|
      view_find_in_page_end(u64 view_id) =|
      view_report_website_issue(u64 view_id) =|
 +    // SuperAwesomeMagical Browser: Bitwarden fills a login in with a script.
 +    view_run_javascript(u64 view_id, String source) =|
      view_request_accessibility_tree(u64 view_id) =|
-     view_perform_accessibility_action(u64 view_id, i64 node_id, String action, Optional<double> value) =|
+     view_perform_accessibility_action(u64 view_id, i64 node_id, String action, WebView::AccessibilityActionValue value) =|
      view_clear_node_picker(u64 view_id) =|
+diff --git a/Services/Hub/Rust/src/commands.rs b/Services/Hub/Rust/src/commands.rs
+index a667443a..efae2870 100644
+--- a/Services/Hub/Rust/src/commands.rs
++++ b/Services/Hub/Rust/src/commands.rs
+@@ -684,6 +684,8 @@ impl Handler for Rc<Service> {
+         view_cut_selection => ViewCutSelection,
+         view_paste => ViewPaste,
+         view_select_all => ViewSelectAll,
++        // SuperAwesomeMagical Browser: Bitwarden fills a login in with a script.
++        view_run_javascript => ViewRunJavascript,
+     }}
+ 
+     view_commands! { enqueue_input {
 diff --git a/UI/Qt/Bitwarden.cpp b/UI/Qt/Bitwarden.cpp
 new file mode 100644
-index 000000000..0f141e2ce
+index 00000000..0f141e2c
 --- /dev/null
 +++ b/UI/Qt/Bitwarden.cpp
 @@ -0,0 +1,899 @@
@@ -948,7 +931,7 @@ index 000000000..0f141e2ce
 +}
 diff --git a/UI/Qt/Bitwarden.h b/UI/Qt/Bitwarden.h
 new file mode 100644
-index 000000000..caaba991d
+index 00000000..caaba991
 --- /dev/null
 +++ b/UI/Qt/Bitwarden.h
 @@ -0,0 +1,164 @@
@@ -1117,7 +1100,7 @@ index 000000000..caaba991d
 +
 +}
 diff --git a/UI/Qt/CMakeLists.txt b/UI/Qt/CMakeLists.txt
-index d0c2b932d..1e1268e47 100644
+index c284ddf8..f8a45095 100644
 --- a/UI/Qt/CMakeLists.txt
 +++ b/UI/Qt/CMakeLists.txt
 @@ -18,6 +18,7 @@ add_library(ladybird_impl STATIC
@@ -1129,7 +1112,7 @@ index d0c2b932d..1e1268e47 100644
      BookmarkStore.cpp
      BookmarkPopover.cpp
 diff --git a/UI/Qt/Icon.cpp b/UI/Qt/Icon.cpp
-index bd0d5f681..3c8cc1df8 100644
+index 384b917d..115d3664 100644
 --- a/UI/Qt/Icon.cpp
 +++ b/UI/Qt/Icon.cpp
 @@ -398,6 +398,8 @@ static constexpr auto COMPOSITOR_ICON_PATH = "M5.5 6.5h9v7h-9zM5.5 9.5h-4v-7h9v4
@@ -1151,7 +1134,7 @@ index bd0d5f681..3c8cc1df8 100644
          return EXTENSIONS_ICON_PATH;
      case ChromeIcon::ExternalLink:
 diff --git a/UI/Qt/Icon.h b/UI/Qt/Icon.h
-index e2d4153c5..b85cb310b 100644
+index e2d4153c..b85cb310 100644
 --- a/UI/Qt/Icon.h
 +++ b/UI/Qt/Icon.h
 @@ -66,6 +66,7 @@ enum class ChromeIcon {
@@ -1163,23 +1146,23 @@ index e2d4153c5..b85cb310b 100644
      ExternalLink,
      ZoomOut,
 diff --git a/UI/Qt/RemoteView.h b/UI/Qt/RemoteView.h
-index 00413ad58..e45b802c5 100644
+index 32e94a6a..ca331717 100644
 --- a/UI/Qt/RemoteView.h
 +++ b/UI/Qt/RemoteView.h
-@@ -189,6 +189,8 @@ public:
+@@ -188,6 +188,8 @@ public:
      bool can_view_source() const { return m_state.can_view_source; }
      void view_source() { HubConnection::the().async_view_get_source(view_id()); }
      void report_website_issue() { HubConnection::the().async_view_report_website_issue(view_id()); }
 +    // SuperAwesomeMagical Browser: Bitwarden fills a login in with a script.
 +    void run_javascript(String const& source) { HubConnection::the().async_view_run_javascript(view_id(), source); }
      void request_accessibility_tree() { HubConnection::the().async_view_request_accessibility_tree(view_id()); }
-     void perform_accessibility_action(i64 node_id, String action, Optional<double> value = {}) { HubConnection::the().async_view_perform_accessibility_action(view_id(), node_id, move(action), value); }
+     void perform_accessibility_action(i64 node_id, String action, WebView::AccessibilityActionValue value = {}) { HubConnection::the().async_view_perform_accessibility_action(view_id(), node_id, move(action), move(value)); }
      void clear_node_picker() { HubConnection::the().async_view_clear_node_picker(view_id()); }
 diff --git a/UI/Qt/WebContentView.cpp b/UI/Qt/WebContentView.cpp
-index 03f516ab5..b25062db4 100644
+index ca121777..e9ee8684 100644
 --- a/UI/Qt/WebContentView.cpp
 +++ b/UI/Qt/WebContentView.cpp
-@@ -792,6 +792,9 @@ static bool is_browser_reserved_shortcut(QKeyEvent const& event, QWidget const&
+@@ -852,6 +852,9 @@ static bool is_browser_reserved_shortcut(QKeyEvent const& event, QWidget const&
          return true;
      if (modifiers == (Qt::ControlModifier | Qt::ShiftModifier) && key == Qt::Key_B)
          return true;
@@ -1190,13 +1173,13 @@ index 03f516ab5..b25062db4 100644
      if (modifiers == Qt::ControlModifier && (key == Qt::Key_L || key == Qt::Key_Tab || key == Qt::Key_PageDown))
          return true;
 diff --git a/UI/Qt/WindowToolbar.cpp b/UI/Qt/WindowToolbar.cpp
-index 67a2c986b..bfd416e58 100644
+index 2c795dba..4509a01c 100644
 --- a/UI/Qt/WindowToolbar.cpp
 +++ b/UI/Qt/WindowToolbar.cpp
-@@ -10,10 +10,12 @@
- #include <AK/AnyOf.h>
+@@ -11,10 +11,12 @@
  #include <AK/GenericShorthands.h>
  #include <AK/kmalloc.h>
+ #include <LibURL/InternalURLs.h>
 +#include <LibURL/Parser.h>
  #include <LibWebView/Application.h>
  #include <LibWebView/CrashReportOutbox.h>
@@ -1206,7 +1189,7 @@ index 67a2c986b..bfd416e58 100644
  #include <UI/Qt/BrowserWindow.h>
  #include <UI/Qt/ChromeLayout.h>
  #include <UI/Qt/ChromeStyle.h>
-@@ -63,6 +65,7 @@
+@@ -64,6 +66,7 @@
  #include <QScreen>
  #include <QScrollArea>
  #include <QScrollBar>
@@ -1214,8 +1197,8 @@ index 67a2c986b..bfd416e58 100644
  #include <QStyleOptionToolButton>
  #include <QStylePainter>
  #include <QTimer>
-@@ -1341,6 +1344,25 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
-         show_downloads_popover();
+@@ -1327,6 +1330,26 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
+         show_downloads_popover(m_downloads_button->hasFocus() ? TakesKeyboard::Yes : TakesKeyboard::No);
      });
  
 +    // SuperAwesomeMagical Browser: Bitwarden, from its button or Ctrl+Shift+L.
@@ -1237,10 +1220,11 @@ index 67a2c986b..bfd416e58 100644
 +    passwords_shortcut->setContext(Qt::WindowShortcut);
 +    QObject::connect(passwords_shortcut, &QShortcut::activated, this, [this] { show_password_popover(true); });
 +
++
      if constexpr (has_feedback_button) {
          m_feedback_button = new FeedbackButton(m_toolbar);
          QObject::connect(m_feedback_button, &QToolButton::clicked, this, [this] {
-@@ -1599,6 +1621,7 @@ void WindowToolbar::lay_out_as_row()
+@@ -1585,6 +1608,7 @@ void WindowToolbar::lay_out_as_row()
      toolbar_layout->addWidget(&field_slot(), 1);
      toolbar_layout->addWidget(m_extension_buttons_bar, 0, Qt::AlignVCenter);
      toolbar_layout->addWidget(m_extensions_button, 0, Qt::AlignVCenter);
@@ -1248,7 +1232,7 @@ index 67a2c986b..bfd416e58 100644
      toolbar_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
      if (m_feedback_button)
          toolbar_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
-@@ -1640,6 +1663,7 @@ void WindowToolbar::lay_out_in_sidebar()
+@@ -1626,6 +1650,7 @@ void WindowToolbar::lay_out_in_sidebar()
      auto* footer_layout = static_cast<QBoxLayout*>(m_sidebar_footer->layout());
      footer_layout->addWidget(m_extension_buttons_bar, 0, Qt::AlignVCenter);
      footer_layout->addWidget(m_extensions_button, 0, Qt::AlignVCenter);
@@ -1256,7 +1240,7 @@ index 67a2c986b..bfd416e58 100644
      footer_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
      if (m_feedback_button)
          footer_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
-@@ -2241,6 +2265,7 @@ void WindowToolbar::recreate_icons()
+@@ -2229,6 +2254,7 @@ void WindowToolbar::recreate_icons()
      m_stop_action->setIcon(create_chrome_icon(ChromeIcon::Stop, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
      m_home_action->setIcon(create_chrome_icon(ChromeIcon::Home, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
      m_downloads_button->setIcon(create_chrome_icon(ChromeIcon::Download, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
@@ -1264,8 +1248,8 @@ index 67a2c986b..bfd416e58 100644
      if (m_feedback_button)
          m_feedback_button->setIcon(create_chrome_icon(ChromeIcon::Feedback, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
      m_extensions_button->setIcon(create_chrome_icon(ChromeIcon::Extensions, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
-@@ -2593,6 +2618,38 @@ void WindowToolbar::show_extension_popup(RemoteView const& owner_view, u64 view_
-     popover->raise();
+@@ -2590,6 +2616,38 @@ void WindowToolbar::open_extension_popup(RemoteView const& owner_view, u64 view_
+     extension_popup_anchor().setChecked(true);
  }
  
 +void WindowToolbar::fit_password_popover()
@@ -1304,7 +1288,7 @@ index 67a2c986b..bfd416e58 100644
  {
      m_feedback_popover->card().layout()->activate();
 diff --git a/UI/Qt/WindowToolbar.h b/UI/Qt/WindowToolbar.h
-index 6c1eb61b0..653a9e452 100644
+index d3e7fb74..70ac1e57 100644
 --- a/UI/Qt/WindowToolbar.h
 +++ b/UI/Qt/WindowToolbar.h
 @@ -35,6 +35,7 @@ class DownloadsPopover;
@@ -1315,7 +1299,7 @@ index 6c1eb61b0..653a9e452 100644
  class LocationEdit;
  class PerformanceMonitorWidget;
  class ReloadButton;
-@@ -145,6 +146,8 @@ private:
+@@ -148,6 +149,8 @@ private:
      void update_downloads_popover();
      void position_downloads_popover();
      void show_feedback_popover();
@@ -1324,7 +1308,7 @@ index 6c1eb61b0..653a9e452 100644
      void fit_feedback_popover();
      void move_popover_to_button(Popover&, QWidget& button, Optional<QRect> button_rect = {});
      int room_for_popover_at_button(Popover const&, QWidget const& button) const;
-@@ -210,6 +213,8 @@ private:
+@@ -213,6 +216,8 @@ private:
  
      FeedbackButton* m_feedback_button { nullptr };
      QPointer<FeedbackPopover> m_feedback_popover;

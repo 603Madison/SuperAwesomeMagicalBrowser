@@ -163,8 +163,9 @@ jobs:
         with: { name: packages }
       - name: Install the package and what the check needs
         run: |
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y ./superawesomemagicalbrowser_*_amd64.deb xvfb imagemagick libxtst6
+          # Ubuntu's mirrors are sometimes caught mid-sync ("File has unexpected size"): wait and try again.
+          for attempt in 1 2 3 4; do apt-get -o Acquire::Retries=5 update && break; sleep 30; done
+          DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y ./superawesomemagicalbrowser_*_amd64.deb xvfb imagemagick libxtst6
       - run: python3 desktop/check.py --screenshots screenshots
       - uses: actions/upload-artifact@v7
         if: always()
@@ -188,7 +189,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with: { name: packages }
       - name: Install the package and what the check needs
-        run: dnf install -y ./superawesomemagicalbrowser-*.x86_64.rpm xorg-x11-server-Xvfb python3 libXtst
+        run: dnf install -y --setopt=retries=10 ./superawesomemagicalbrowser-*.x86_64.rpm xorg-x11-server-Xvfb python3 libXtst
       - run: python3 desktop/check.py
 
   release:

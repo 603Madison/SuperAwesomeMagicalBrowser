@@ -23,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -193,6 +194,12 @@ class XInput:
 
 # ---- Ladybird's WebDriver (W3C WebDriver over HTTP) ----
 
+class WebDriverError(OSError):
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
+
+
 class WebDriver:
     def __init__(self, port):
         self.base = f"http://127.0.0.1:{port}"
@@ -208,11 +215,25 @@ class WebDriver:
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(self.base + path, data=data, method=method,
                                          headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(request, timeout=120) as response:
-            return json.loads(response.read() or b"{}").get("value", {})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return json.loads(response.read() or b"{}").get("value", {})
+        except urllib.error.HTTPError as e:
+            # WebDriver says what went wrong in the body ({"value": {"error", "message"}}): keep it, and which call.
+            detail = e.read().decode(errors="replace")[:500]
+            raise WebDriverError(f"{method} {path.split('/', 3)[-1] or path}: HTTP {e.code} {detail}", e.code) from None
 
     def go(self, url):
-        self.call("POST", f"/session/{self.session}/url", {"url": url})
+        # A navigation can fail once while the browser is still settling on a slow machine; try it again before
+        # calling it a failure.
+        for attempt in range(2):
+            try:
+                self.call("POST", f"/session/{self.session}/url", {"url": url})
+                return
+            except WebDriverError as e:
+                if attempt or e.status < 500:
+                    raise
+                time.sleep(3)
 
     def url(self):
         return self.call("GET", f"/session/{self.session}/url")
